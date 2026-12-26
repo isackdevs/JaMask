@@ -10,6 +10,11 @@ A lightweight Android app (Kotlin, XML Views, ViewBinding, no heavy dependencies
   - Choreographer-synced pop-down bounce animation (`OvershootInterpolator`) + iOS-style stacked banner layering when multiple notifications arrive (up to 3 stacked cards).
   - Configurable auto-dismiss duration (`1.0s`–`10.0s`), swipe-up to dismiss, and Android 14/15-safe `PendingIntent` redirect (`MODE_BACKGROUND_ACTIVITY_START_ALLOWED`).
   - Real-time preview positioning and resizing via `showPreviewBanner(x, y, scalePercent, themeMode)` and `updatePreview(x, y, scalePercent, themeMode)`.
+- **Incoming Call Banners with Accept / Decline (`BannerNotificationListener.kt`, `BannerOverlayManager.kt`)**
+  - Detects ringing incoming calls from Phone, WhatsApp, Telegram, Discord, Messenger, etc. via Android 12+ `Notification.CallStyle` extras **and** universal notification action matching (English & Malay keywords).
+  - Shows iOS-style circular red **Decline** and green **Accept** buttons right on the frosted-glass banner (scaled with your Banner Size slider), invoking the call's real `PendingIntent` with Android 14/15 `MODE_BACKGROUND_ACTIVITY_START_ALLOWED`.
+  - Automatically dismisses via `onNotificationRemoved()` when the call ends or is answered elsewhere (or transitions to ongoing).
+  - Includes a **Test Call** button to preview the call banner layout and buttons immediately.
 - **Notification Listener & Custom Sound (`BannerNotificationListener.kt`)**
   - Extends `NotificationListenerService` and ignores ongoing, foreground-service, and group-summary notifications.
   - Extracts sender profile avatars from `MessagingStyle` / `largeIcon` and pairs them with the source app's mini badge.

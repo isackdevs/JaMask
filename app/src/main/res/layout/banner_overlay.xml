@@ -118,6 +118,42 @@
 
         </LinearLayout>
 
+        <!-- iOS-style Incoming Call Decline / Accept Buttons -->
+        <LinearLayout
+            android:id="@+id/callActionsContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <ImageButton
+                android:id="@+id/btnCallDecline"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn_call_decline"
+                android:contentDescription="@string/call_decline_desc"
+                android:elevation="2dp"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_call_decline" />
+
+            <ImageButton
+                android:id="@+id/btnCallAccept"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn_call_accept"
+                android:contentDescription="@string/call_accept_desc"
+                android:elevation="2dp"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_call_accept" />
+
+        </LinearLayout>
+
     </LinearLayout>
 
 </FrameLayout>

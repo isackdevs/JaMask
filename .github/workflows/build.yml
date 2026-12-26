@@ -80,23 +80,23 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APKs to GitHub Release (v1.2.0)
+      - name: Publish APKs to GitHub Release (v1.3.0)
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if gh release view v1.2.0 >/dev/null 2>&1; then
-            gh release upload v1.2.0 \
+          if gh release view v1.3.0 >/dev/null 2>&1; then
+            gh release upload v1.3.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --clobber
           else
-            gh release create v1.2.0 \
+            gh release create v1.3.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --target "${{ github.sha }}" \
-              --title "JaMask v1.2.0" \
-              --notes "Adaptive translucent frosted glass (Auto/Light/Dark — black text on light glass, white text on dark glass), crisp Choreographer-synced pop-down animation with iOS-style stacked banners, auto-enable for every installed & new app by default, and Notification Duration slider (1.0s-10.0s)." \
+              --title "JaMask v1.3.0" \
+              --notes "Incoming call notification banners with working iOS-style red Decline & green Accept buttons (Phone, WhatsApp, Telegram, Discord, Messenger, etc.), auto-dismiss when call ends or is answered, and Test Call preview button." \
               --prerelease
           fi

@@ -334,6 +334,35 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        binding.btnTestCall.setOnClickListener {
+            if (!overlayManager.canDrawOverlays()) {
+                Toast.makeText(this, R.string.toast_overlay_required, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            overlayManager.showIncomingCallBanner(
+                notificationKey = "jamask_demo_call",
+                title = getString(R.string.test_title),
+                message = getString(R.string.test_call_message),
+                icon = ContextCompat.getDrawable(this, R.drawable.ic_preview_avatar),
+                appBadgeIcon = ContextCompat.getDrawable(this, R.mipmap.ic_launcher_round),
+                x = binding.seekBarX.progress,
+                y = binding.seekBarY.progress,
+                scalePercent = currentScalePercent(),
+                themeMode = currentThemeMode(),
+                sourcePackage = null,
+                contentIntent = null,
+                acceptIntent = null,
+                declineIntent = null,
+                onDemoAction = { accepted ->
+                    Toast.makeText(
+                        this,
+                        if (accepted) R.string.toast_call_accepted else R.string.toast_call_declined,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+
         // Tapping Test repeatedly demonstrates the stacked pop-down animation too!
         binding.btnTestBanner.setOnClickListener {
             if (!overlayManager.canDrawOverlays()) {

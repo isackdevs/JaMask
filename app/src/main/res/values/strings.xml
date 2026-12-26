@@ -26,6 +26,13 @@
     <string name="scale_format">%1$d%%</string>
     <string name="duration_format">%1$.1fs</string>
     <string name="btn_test_banner">Test</string>
+    <string name="btn_test_call">Test Call</string>
+    <string name="call_accept_desc">Accept call</string>
+    <string name="call_decline_desc">Decline call</string>
+    <string name="incoming_call_fallback">Incoming call</string>
+    <string name="test_call_message">Incoming voice call</string>
+    <string name="toast_call_accepted">Call accepted</string>
+    <string name="toast_call_declined">Call declined</string>
     <string name="toast_overlay_required">Grant Overlay Permission first to preview the banner.</string>
     <string name="preview_title">JaMask Preview</string>
     <string name="preview_time">now</string>
