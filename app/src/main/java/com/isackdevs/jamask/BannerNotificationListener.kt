@@ -61,8 +61,10 @@ class BannerNotificationListener : NotificationListenerService() {
         val x = prefs.getBannerX(defaultX)
         val y = prefs.getBannerY(defaultY)
         val scalePercent = prefs.getBannerScale()
+        val themeMode = prefs.getBannerThemeMode()
+        val durationMs = prefs.getBannerDurationMs()
 
-        // Show iOS-style frosted glass banner overlay.
+        // Show adaptive frosted glass banner with pop-down animation and stacking.
         overlayManager.showNotificationBanner(
             title = title,
             message = message,
@@ -72,6 +74,8 @@ class BannerNotificationListener : NotificationListenerService() {
             x = x,
             y = y,
             scalePercent = scalePercent,
+            themeMode = themeMode,
+            durationMs = durationMs,
             sourcePackage = pkg,
             contentIntent = notification.contentIntent
         )

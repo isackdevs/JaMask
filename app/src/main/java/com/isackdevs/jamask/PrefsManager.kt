@@ -28,11 +28,36 @@ class PrefsManager(context: Context) {
             .apply()
     }
 
-    fun isApplyToAllEnabled(): Boolean = prefs.getBoolean(KEY_GLOBAL_APPLY_ALL, false)
+    fun getBannerDurationMs(defaultValue: Long = DEFAULT_DURATION_MS): Long =
+        prefs.getLong(KEY_BANNER_DURATION_MS, defaultValue).coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
 
-    fun getGlobalSoundUri(): String? = prefs.getString(KEY_GLOBAL_SOUND_URI, null)?.takeIf { it.isNotBlank() }
+    fun saveBannerDurationMs(durationMs: Long) {
+        prefs.edit()
+            .putLong(KEY_BANNER_DURATION_MS, durationMs.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS))
+            .apply()
+    }
 
-    fun getGlobalSoundName(): String? = prefs.getString(KEY_GLOBAL_SOUND_NAME, null)?.takeIf { it.isNotBlank() }
+    fun getBannerThemeMode(): Int =
+        prefs.getInt(KEY_BANNER_THEME_MODE, THEME_AUTO).coerceIn(THEME_AUTO, THEME_DARK)
+
+    fun saveBannerThemeMode(mode: Int) {
+        prefs.edit()
+            .putInt(KEY_BANNER_THEME_MODE, mode.coerceIn(THEME_AUTO, THEME_DARK))
+            .apply()
+    }
+
+    /**
+     * Defaults to TRUE so every installed and newly installed app automatically uses
+     * JaMask's floating banner without requiring manual per-app toggling.
+     * Turns false only if the user explicitly taps "All Off".
+     */
+    fun isApplyToAllEnabled(): Boolean = prefs.getBoolean(KEY_GLOBAL_APPLY_ALL, true)
+
+    fun getGlobalSoundUri(): String? =
+        prefs.getString(KEY_GLOBAL_SOUND_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun getGlobalSoundName(): String? =
+        prefs.getString(KEY_GLOBAL_SOUND_NAME, null)?.takeIf { it.isNotBlank() }
 
     fun setGlobalSound(uri: String, displayName: String) {
         prefs.edit()
@@ -51,7 +76,7 @@ class PrefsManager(context: Context) {
     fun isAppEnabled(packageName: String): Boolean {
         val key = KEY_APP_ENABLED_PREFIX + packageName
         return if (prefs.contains(key)) {
-            prefs.getBoolean(key, false)
+            prefs.getBoolean(key, true)
         } else {
             isApplyToAllEnabled()
         }
@@ -63,26 +88,6 @@ class PrefsManager(context: Context) {
             .apply()
     }
 
-    fun getAppSoundUri(packageName: String): String? {
-        val key = KEY_APP_SOUND_URI_PREFIX + packageName
-        if (!prefs.contains(key)) return null
-        val value = prefs.getString(key, null)
-        return if (value.isNullOrBlank()) null else value
-    }
-
-    fun getAppSoundName(packageName: String): String? {
-        val key = KEY_APP_SOUND_NAME_PREFIX + packageName
-        if (!prefs.contains(key)) return null
-        val value = prefs.getString(key, null)
-        return if (value.isNullOrBlank()) null else value
-    }
-
-    /**
-     * Resolves the sound URI to play for a notification.
-     * - If the user explicitly picked a sound for this app, use it.
-     * - If the user explicitly cleared this app's sound (stored as ""), play no custom sound.
-     * - Otherwise, fall back to the global sound when "Apply to All" is enabled.
-     */
     fun getEffectiveSoundUri(packageName: String): String? {
         val key = KEY_APP_SOUND_URI_PREFIX + packageName
         if (prefs.contains(key)) {
@@ -152,9 +157,21 @@ class PrefsManager(context: Context) {
         const val KEY_BANNER_X = "banner_x"
         const val KEY_BANNER_Y = "banner_y"
         const val KEY_BANNER_SCALE = "banner_scale"
+        const val KEY_BANNER_DURATION_MS = "banner_duration_ms"
+        const val KEY_BANNER_THEME_MODE = "banner_theme_mode"
+
         const val MIN_BANNER_SCALE = 60
         const val MAX_BANNER_SCALE = 140
         const val DEFAULT_BANNER_SCALE = 100
+
+        const val MIN_DURATION_MS = 1000L
+        const val MAX_DURATION_MS = 10000L
+        const val DURATION_STEP_MS = 500L
+        const val DEFAULT_DURATION_MS = 3500L
+
+        const val THEME_AUTO = 0
+        const val THEME_LIGHT = 1
+        const val THEME_DARK = 2
 
         private const val KEY_GLOBAL_APPLY_ALL = "global_apply_all"
         private const val KEY_GLOBAL_SOUND_URI = "global_sound_uri"

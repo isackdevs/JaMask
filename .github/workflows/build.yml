@@ -80,23 +80,23 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APKs to GitHub Release (v1.1.0)
+      - name: Publish APKs to GitHub Release (v1.2.0)
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if gh release view v1.1.0 >/dev/null 2>&1; then
-            gh release upload v1.1.0 \
+          if gh release view v1.2.0 >/dev/null 2>&1; then
+            gh release upload v1.2.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --clobber
           else
-            gh release create v1.1.0 \
+            gh release create v1.2.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --target "${{ github.sha }}" \
-              --title "JaMask v1.1.0" \
-              --notes "iOS-style frosted glass banner with circular avatar + app badge, timestamp, 2-line text, Banner Size slider (60%-140%), Apply to Every App custom sound/banner card, and Android 14/15 PendingIntent deep-link redirect fix." \
+              --title "JaMask v1.2.0" \
+              --notes "Adaptive translucent frosted glass (Auto/Light/Dark — black text on light glass, white text on dark glass), crisp Choreographer-synced pop-down animation with iOS-style stacked banners, auto-enable for every installed & new app by default, and Notification Duration slider (1.0s-10.0s)." \
               --prerelease
           fi

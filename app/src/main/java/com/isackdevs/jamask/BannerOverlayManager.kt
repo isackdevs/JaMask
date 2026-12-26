@@ -7,6 +7,8 @@ import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
@@ -27,6 +29,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import androidx.core.content.ContextCompat
 import com.isackdevs.jamask.databinding.BannerOverlayBinding
 import kotlin.math.abs
@@ -39,17 +42,21 @@ class BannerOverlayManager private constructor(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val touchSlop = ViewConfiguration.get(appContext).scaledTouchSlop
 
-    private var binding: BannerOverlayBinding? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
-    private var isPreviewVisible = false
-    private var isDismissing = false
+    // Ordered oldest (index 0) to newest/top (lastIndex)
+    private val activeBanners = ArrayList<BannerEntry>()
+
     private var currentScalePercent = PrefsManager.DEFAULT_BANNER_SCALE
+    private var currentThemeMode = PrefsManager.THEME_AUTO
 
-    private var currentPackageName: String? = null
-    private var currentContentIntent: PendingIntent? = null
-
-    private val autoDismissRunnable = Runnable {
-        dismissBanner(animate = true)
+    private class BannerEntry(
+        val binding: BannerOverlayBinding,
+        val layoutParams: WindowManager.LayoutParams,
+        val isPreview: Boolean,
+        val sourcePackage: String?,
+        val contentIntent: PendingIntent?,
+        var isDismissing: Boolean = false
+    ) {
+        var autoDismissRunnable: Runnable? = null
     }
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(appContext)
@@ -63,36 +70,32 @@ class BannerOverlayManager private constructor(context: Context) {
         x: Int,
         y: Int,
         scalePercent: Int = PrefsManager.DEFAULT_BANNER_SCALE,
+        themeMode: Int = PrefsManager.THEME_AUTO,
+        durationMs: Long = PrefsManager.DEFAULT_DURATION_MS,
         sourcePackage: String?,
         contentIntent: PendingIntent?
     ) {
         mainHandler.post {
             if (!canDrawOverlays()) return@post
 
-            mainHandler.removeCallbacks(autoDismissRunnable)
-            isPreviewVisible = false
-            isDismissing = false
-            currentScalePercent = scalePercent.coerceIn(
+            // Clear any preview banners before stacking a real notification.
+            activeBanners.filter { it.isPreview }.toList().forEach {
+                removeEntryImmediately(it)
+            }
+
+            // Cap stack size so bursts never pile up excessively.
+            while (activeBanners.size >= MAX_STACKED_BANNERS) {
+                removeEntryImmediately(activeBanners.first())
+            }
+
+            val clampedScale = scalePercent.coerceIn(
                 PrefsManager.MIN_BANNER_SCALE,
                 PrefsManager.MAX_BANNER_SCALE
             )
-            currentPackageName = sourcePackage
-            currentContentIntent = contentIntent
+            currentScalePercent = clampedScale
+            currentThemeMode = themeMode
 
-            val existing = binding
-            if (existing != null && existing.root.isAttachedToWindow) {
-                existing.root.animate().setListener(null).cancel()
-                existing.root.alpha = 1f
-                existing.root.translationY = 0f
-                bindContent(existing, title, message, timeLabel, icon, appBadgeIcon)
-                applyScale(existing, currentScalePercent)
-                applyClampedPosition(existing.root, x, y)
-                mainHandler.postDelayed(autoDismissRunnable, AUTO_DISMISS_MS)
-                return@post
-            }
-
-            removeViewImmediately()
-            attachNewBanner(
+            val entry = attachNewBanner(
                 title = title,
                 message = message,
                 timeLabel = timeLabel,
@@ -100,149 +103,126 @@ class BannerOverlayManager private constructor(context: Context) {
                 appBadgeIcon = appBadgeIcon,
                 x = x,
                 y = y,
-                scalePercent = currentScalePercent,
-                animateIn = true
+                scalePercent = clampedScale,
+                themeMode = themeMode,
+                isPreview = false,
+                sourcePackage = sourcePackage,
+                contentIntent = contentIntent
+            ) ?: return@post
+
+            // Gently recede any existing banners underneath the new pop-down banner.
+            updateStackTransforms(excludeEntry = entry)
+
+            // Schedule auto-dismiss using the user's configured duration.
+            val runnable = Runnable { dismissEntry(entry, animate = true) }
+            entry.autoDismissRunnable = runnable
+            mainHandler.postDelayed(
+                runnable,
+                durationMs.coerceIn(PrefsManager.MIN_DURATION_MS, PrefsManager.MAX_DURATION_MS)
             )
-            mainHandler.postDelayed(autoDismissRunnable, AUTO_DISMISS_MS)
         }
     }
 
     fun showPreviewBanner(
         x: Int,
         y: Int,
-        scalePercent: Int = currentScalePercent
+        scalePercent: Int = currentScalePercent,
+        themeMode: Int = currentThemeMode
     ) {
         mainHandler.post {
             if (!canDrawOverlays()) return@post
 
-            mainHandler.removeCallbacks(autoDismissRunnable)
-            isDismissing = false
-            currentScalePercent = scalePercent.coerceIn(
+            val clampedScale = scalePercent.coerceIn(
                 PrefsManager.MIN_BANNER_SCALE,
                 PrefsManager.MAX_BANNER_SCALE
             )
-            currentPackageName = null
-            currentContentIntent = null
+            currentScalePercent = clampedScale
+            currentThemeMode = themeMode
 
-            val existing = binding
-            if (existing != null && isPreviewVisible && existing.root.isAttachedToWindow) {
-                existing.root.animate().setListener(null).cancel()
-                existing.root.alpha = 1f
-                existing.root.translationY = 0f
-                applyScale(existing, currentScalePercent)
-                applyClampedPosition(existing.root, x, y)
+            val existingPreview = activeBanners.lastOrNull { it.isPreview && !it.isDismissing }
+            if (existingPreview != null && existingPreview.binding.root.isAttachedToWindow) {
+                existingPreview.autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+                existingPreview.autoDismissRunnable = null
+                existingPreview.binding.bannerContainer.animate().setListener(null).cancel()
+                existingPreview.binding.bannerContainer.alpha = 1f
+                existingPreview.binding.bannerContainer.translationY = 0f
+                existingPreview.binding.bannerContainer.scaleX = 1f
+                existingPreview.binding.bannerContainer.scaleY = 1f
+                applyTheme(existingPreview.binding, themeMode)
+                applyScale(existingPreview.binding, clampedScale)
+                applyClampedPosition(existingPreview, x, y)
                 return@post
             }
+
+            // Replace everything with a single clean preview banner.
+            dismissAllImmediately()
 
             val avatar = ContextCompat.getDrawable(appContext, R.drawable.ic_preview_avatar)
             val badge = ContextCompat.getDrawable(appContext, R.mipmap.ic_launcher_round)
-            val title = appContext.getString(R.string.preview_title)
-            val message = appContext.getString(R.string.preview_message)
-            val timeLabel = appContext.getString(R.string.preview_time)
-
-            if (existing != null && existing.root.isAttachedToWindow) {
-                isPreviewVisible = true
-                existing.root.animate().setListener(null).cancel()
-                existing.root.alpha = 1f
-                existing.root.translationY = 0f
-                bindContent(existing, title, message, timeLabel, avatar, badge)
-                applyScale(existing, currentScalePercent)
-                applyClampedPosition(existing.root, x, y)
-                return@post
-            }
-
-            removeViewImmediately()
-            isPreviewVisible = true
             attachNewBanner(
-                title = title,
-                message = message,
-                timeLabel = timeLabel,
+                title = appContext.getString(R.string.preview_title),
+                message = appContext.getString(R.string.preview_message),
+                timeLabel = appContext.getString(R.string.preview_time),
                 icon = avatar,
                 appBadgeIcon = badge,
                 x = x,
                 y = y,
-                scalePercent = currentScalePercent,
-                animateIn = true
+                scalePercent = clampedScale,
+                themeMode = themeMode,
+                isPreview = true,
+                sourcePackage = null,
+                contentIntent = null
             )
         }
     }
 
-    fun updatePreviewPosition(x: Int, y: Int) {
-        updatePreview(x, y, currentScalePercent)
-    }
-
-    fun updatePreview(x: Int, y: Int, scalePercent: Int) {
+    fun updatePreview(x: Int, y: Int, scalePercent: Int, themeMode: Int = currentThemeMode) {
         mainHandler.post {
             if (!canDrawOverlays()) return@post
 
-            currentScalePercent = scalePercent.coerceIn(
+            val clampedScale = scalePercent.coerceIn(
                 PrefsManager.MIN_BANNER_SCALE,
                 PrefsManager.MAX_BANNER_SCALE
             )
+            currentScalePercent = clampedScale
+            currentThemeMode = themeMode
 
-            val existing = binding
-            if (existing == null || !existing.root.isAttachedToWindow || !isPreviewVisible) {
-                showPreviewBanner(x, y, currentScalePercent)
+            val existingPreview = activeBanners.lastOrNull { it.isPreview && !it.isDismissing }
+            if (existingPreview == null || !existingPreview.binding.root.isAttachedToWindow) {
+                showPreviewBanner(x, y, clampedScale, themeMode)
                 return@post
             }
 
-            mainHandler.removeCallbacks(autoDismissRunnable)
-            applyScale(existing, currentScalePercent)
-            applyClampedPosition(existing.root, x, y)
+            existingPreview.autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+            existingPreview.autoDismissRunnable = null
+            applyTheme(existingPreview.binding, themeMode)
+            applyScale(existingPreview.binding, clampedScale)
+            applyClampedPosition(existingPreview, x, y)
         }
     }
 
     fun scheduleHidePreview(delayMs: Long = PREVIEW_HIDE_DELAY_MS) {
         mainHandler.post {
-            mainHandler.removeCallbacks(autoDismissRunnable)
-            if (isPreviewVisible && binding != null) {
-                mainHandler.postDelayed(autoDismissRunnable, delayMs)
+            activeBanners.filter { it.isPreview }.forEach { entry ->
+                entry.autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+                val runnable = Runnable { dismissEntry(entry, animate = true) }
+                entry.autoDismissRunnable = runnable
+                mainHandler.postDelayed(runnable, delayMs)
             }
         }
     }
 
     fun dismissIfPreview() {
         mainHandler.post {
-            if (isPreviewVisible) {
-                dismissBanner(animate = false)
+            activeBanners.filter { it.isPreview }.toList().forEach {
+                removeEntryImmediately(it)
             }
         }
     }
 
-    fun dismissBanner(animate: Boolean = true) {
+    fun dismissAllImmediately() {
         mainHandler.post {
-            mainHandler.removeCallbacks(autoDismissRunnable)
-            val view = binding?.root ?: run {
-                isPreviewVisible = false
-                isDismissing = false
-                return@post
-            }
-
-            if (!animate) {
-                removeViewImmediately()
-                return@post
-            }
-
-            if (isDismissing) return@post
-            isDismissing = true
-
-            view.animate().setListener(null).cancel()
-            view.animate()
-                .alpha(0f)
-                .translationY(-dp(28).toFloat())
-                .setDuration(FADE_OUT_MS)
-                .setListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (isDismissing) {
-                            removeViewImmediately()
-                        }
-                    }
-
-                    override fun onAnimationCancel(animation: Animator) {
-                        isDismissing = false
-                    }
-                })
-                .start()
+            activeBanners.toList().forEach { removeEntryImmediately(it) }
         }
     }
 
@@ -255,17 +235,22 @@ class BannerOverlayManager private constructor(context: Context) {
         x: Int,
         y: Int,
         scalePercent: Int,
-        animateIn: Boolean
-    ) {
+        themeMode: Int,
+        isPreview: Boolean,
+        sourcePackage: String?,
+        contentIntent: PendingIntent?
+    ): BannerEntry? {
         val themedContext = ContextThemeWrapper(appContext, R.style.Theme_JaMask)
         val inflater = LayoutInflater.from(themedContext)
         val overlayBinding = BannerOverlayBinding.inflate(inflater)
 
         setupOutlineClipping(overlayBinding)
         bindContent(overlayBinding, title, message, timeLabel, icon, appBadgeIcon)
+        applyTheme(overlayBinding, themeMode)
         applyScale(overlayBinding, scalePercent)
 
         val root = overlayBinding.root
+        val container = overlayBinding.bannerContainer
         val (clampedX, clampedY) = clampCoordinates(root, x, y)
 
         val params = WindowManager.LayoutParams(
@@ -281,33 +266,153 @@ class BannerOverlayManager private constructor(context: Context) {
             this.y = clampedY
         }
 
-        setupTouchHandling(root, overlayBinding.bannerContainer)
+        val entry = BannerEntry(
+            binding = overlayBinding,
+            layoutParams = params,
+            isPreview = isPreview,
+            sourcePackage = sourcePackage,
+            contentIntent = contentIntent
+        )
 
-        if (animateIn) {
-            root.alpha = 0f
-            root.translationY = -dp(42).toFloat()
-        }
+        setupTouchHandling(entry)
 
-        try {
+        // Start above its resting position for a crisp iOS-style pop-down entrance.
+        container.alpha = 0f
+        container.translationY = -dp(92).toFloat()
+        container.scaleX = 0.94f
+        container.scaleY = 0.94f
+
+        return try {
             windowManager.addView(root, params)
-            binding = overlayBinding
-            layoutParams = params
+            activeBanners.add(entry)
 
-            if (animateIn) {
-                root.animate()
+            // Post animation to next frame so Choreographer always renders every frame
+            // immediately after WindowManager attaches the overlay surface.
+            container.post {
+                if (entry.isDismissing || !root.isAttachedToWindow) return@post
+                container.animate().setListener(null).cancel()
+                container.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(SLIDE_IN_MS)
-                    .setInterpolator(DecelerateInterpolator(1.6f))
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(POP_DOWN_MS)
+                    .setInterpolator(OvershootInterpolator(0.95f))
                     .setListener(null)
                     .start()
             }
+            entry
         } catch (e: Exception) {
             Log.w(TAG, "Failed to attach overlay banner", e)
-            binding = null
-            layoutParams = null
-            isPreviewVisible = false
-            isDismissing = false
+            null
+        }
+    }
+
+    private fun updateStackTransforms(excludeEntry: BannerEntry? = null) {
+        val lastIdx = activeBanners.lastIndex
+        for (i in activeBanners.indices) {
+            val item = activeBanners[i]
+            if (item === excludeEntry || item.isDismissing) continue
+            val depth = lastIdx - i
+            val targetTranslationY = dp(8 * depth).toFloat()
+            val targetScale = (1f - 0.045f * depth).coerceAtLeast(0.86f)
+            val targetAlpha = (1f - 0.16f * depth).coerceAtLeast(0.55f)
+
+            item.binding.bannerContainer.animate().setListener(null).cancel()
+            item.binding.bannerContainer.animate()
+                .translationY(targetTranslationY)
+                .scaleX(targetScale)
+                .scaleY(targetScale)
+                .alpha(targetAlpha)
+                .setDuration(240L)
+                .setInterpolator(DecelerateInterpolator())
+                .setListener(null)
+                .start()
+        }
+    }
+
+    private fun dismissEntry(entry: BannerEntry, animate: Boolean) {
+        entry.autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        entry.autoDismissRunnable = null
+
+        if (!activeBanners.contains(entry)) return
+
+        if (!animate) {
+            removeEntryImmediately(entry)
+            return
+        }
+
+        if (entry.isDismissing) return
+        entry.isDismissing = true
+
+        val container = entry.binding.bannerContainer
+        container.animate().setListener(null).cancel()
+        container.animate()
+            .alpha(0f)
+            .translationY(-dp(64).toFloat())
+            .scaleX(0.95f)
+            .scaleY(0.95f)
+            .setDuration(FADE_OUT_MS)
+            .setInterpolator(DecelerateInterpolator())
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    removeEntryImmediately(entry)
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    entry.isDismissing = false
+                }
+            })
+            .start()
+    }
+
+    private fun removeEntryImmediately(entry: BannerEntry) {
+        entry.autoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        entry.autoDismissRunnable = null
+        activeBanners.remove(entry)
+
+        val root = entry.binding.root
+        entry.binding.bannerContainer.animate().setListener(null).cancel()
+        try {
+            windowManager.removeViewImmediate(root)
+        } catch (_: IllegalArgumentException) {
+            // Already detached
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to remove overlay view", e)
+        }
+
+        // Bring any remaining stacked banner(s) cleanly back into focus.
+        updateStackTransforms()
+    }
+
+    private fun resolveUseDarkGlass(themeMode: Int): Boolean {
+        return when (themeMode) {
+            PrefsManager.THEME_LIGHT -> false
+            PrefsManager.THEME_DARK -> true
+            else -> {
+                val nightMode =
+                    appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightMode == Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    private fun applyTheme(overlayBinding: BannerOverlayBinding, themeMode: Int) {
+        val useDark = resolveUseDarkGlass(themeMode)
+
+        val bgRes = if (useDark) R.drawable.bg_banner_glass_dark else R.drawable.bg_banner_glass_light
+        val ringRes = if (useDark) R.drawable.bg_badge_ring_dark else R.drawable.bg_badge_ring
+        overlayBinding.bannerContainer.setBackgroundResource(bgRes)
+        overlayBinding.badgeFrame.setBackgroundResource(ringRes)
+
+        if (useDark) {
+            overlayBinding.tvBannerTitle.setTextColor(Color.WHITE)
+            overlayBinding.tvBannerTime.setTextColor(Color.parseColor("#B0B9CC"))
+            overlayBinding.tvBannerMessage.setTextColor(Color.parseColor("#E4E8F2"))
+        } else {
+            overlayBinding.tvBannerTitle.setTextColor(Color.parseColor("#0F1418"))
+            overlayBinding.tvBannerTime.setTextColor(Color.parseColor("#4E5860"))
+            overlayBinding.tvBannerMessage.setTextColor(Color.parseColor("#1B2228"))
         }
     }
 
@@ -361,12 +466,11 @@ class BannerOverlayManager private constructor(context: Context) {
         ) / 100f
 
         val metrics = appContext.resources.displayMetrics
-        val outerShadowPadding = dp(6) * 2
+        val outerPadding = dp(6) * 2
         val baseCardWidth = minOf(metrics.widthPixels - dp(20), dp(420))
-        val maxAllowedCardWidth = maxOf(dp(180), metrics.widthPixels - outerShadowPadding - dp(4))
+        val maxAllowedCardWidth = maxOf(dp(180), metrics.widthPixels - outerPadding - dp(4))
         val targetCardWidth = (baseCardWidth * scale).toInt().coerceIn(dp(180), maxAllowedCardWidth)
 
-        // Card container dimensions & paddings
         overlayBinding.bannerContainer.layoutParams =
             overlayBinding.bannerContainer.layoutParams.apply {
                 width = targetCardWidth
@@ -378,14 +482,12 @@ class BannerOverlayManager private constructor(context: Context) {
             dp(11 * scale)
         )
 
-        // Crisp dynamic corner radius matching iOS glass card
         val bg = overlayBinding.bannerContainer.background?.mutate()
         if (bg is GradientDrawable) {
             bg.cornerRadius = dpF(22f * scale)
             overlayBinding.bannerContainer.background = bg
         }
 
-        // Circular avatar & overlapping app badge
         val avatarContainerSize = dp(44 * scale)
         val avatarSize = dp(40 * scale)
         val badgeSize = dp(18 * scale)
@@ -413,7 +515,6 @@ class BannerOverlayManager private constructor(context: Context) {
             overlayBinding.badgeFrame.background = badgeBg
         }
 
-        // Text spacing & crisp font scaling
         val textLp = overlayBinding.textContainer.layoutParams as ViewGroup.MarginLayoutParams
         textLp.marginStart = dp(11 * scale)
         overlayBinding.textContainer.layoutParams = textLp
@@ -431,48 +532,43 @@ class BannerOverlayManager private constructor(context: Context) {
         overlayBinding.root.requestLayout()
     }
 
-    private fun applyClampedPosition(view: View, x: Int, y: Int) {
-        val params = layoutParams ?: return
-        val (clampedX, clampedY) = clampCoordinates(view, x, y)
-        params.x = clampedX
-        params.y = clampedY
+    private fun applyClampedPosition(entry: BannerEntry, x: Int, y: Int) {
+        val (clampedX, clampedY) = clampCoordinates(entry.binding.root, x, y)
+        entry.layoutParams.x = clampedX
+        entry.layoutParams.y = clampedY
         try {
-            windowManager.updateViewLayout(view, params)
+            windowManager.updateViewLayout(entry.binding.root, entry.layoutParams)
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Overlay view no longer attached during position update", e)
-            removeViewImmediately()
+            removeEntryImmediately(entry)
         }
     }
 
     private fun clampCoordinates(view: View, x: Int, y: Int): Pair<Int, Int> {
         val metrics = appContext.resources.displayMetrics
-        val (bannerW, bannerH) = measureBannerSize(view)
-        val maxX = maxOf(0, metrics.widthPixels - bannerW)
-        val maxY = maxOf(0, metrics.heightPixels - bannerH)
+        val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        view.measure(spec, spec)
+        val maxX = maxOf(0, metrics.widthPixels - view.measuredWidth)
+        val maxY = maxOf(0, metrics.heightPixels - view.measuredHeight)
         return Pair(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
     }
 
-    private fun measureBannerSize(view: View): Pair<Int, Int> {
-        val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        view.measure(spec, spec)
-        return Pair(view.measuredWidth, view.measuredHeight)
-    }
-
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupTouchHandling(root: View, pressTarget: View) {
+    private fun setupTouchHandling(entry: BannerEntry) {
+        val container = entry.binding.bannerContainer
         var downRawY = 0f
         var downRawX = 0f
         var isDraggingUp = false
         val dismissThreshold = dp(32).toFloat()
 
-        root.setOnTouchListener { v, event ->
+        entry.binding.root.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
                     downRawY = event.rawY
                     isDraggingUp = false
-                    v.animate().setListener(null).cancel()
-                    pressTarget.animate().scaleX(0.985f).scaleY(0.985f).setDuration(90L).start()
+                    container.animate().setListener(null).cancel()
+                    container.animate().scaleX(0.985f).scaleY(0.985f).setDuration(90L).start()
                     true
                 }
 
@@ -480,31 +576,32 @@ class BannerOverlayManager private constructor(context: Context) {
                     val deltaY = event.rawY - downRawY
                     if (deltaY < -touchSlop) {
                         isDraggingUp = true
-                        v.translationY = deltaY
+                        container.translationY = deltaY
                         val progress = (abs(deltaY) / dp(100).toFloat()).coerceIn(0f, 1f)
-                        v.alpha = 1f - progress * 0.65f
+                        container.alpha = 1f - progress * 0.65f
                     }
                     true
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    pressTarget.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
                     val deltaX = event.rawX - downRawX
                     val deltaY = event.rawY - downRawY
 
                     when {
                         isDraggingUp && deltaY <= -dismissThreshold -> {
-                            dismissBanner(animate = true)
+                            dismissEntry(entry, animate = true)
                         }
 
                         !isDraggingUp && abs(deltaX) < touchSlop && abs(deltaY) < touchSlop -> {
                             v.performClick()
-                            handleBannerTap()
+                            handleBannerTap(entry)
                         }
 
                         else -> {
-                            v.animate()
+                            container.animate()
                                 .translationY(0f)
+                                .scaleX(1f)
+                                .scaleY(1f)
                                 .alpha(1f)
                                 .setDuration(160L)
                                 .setListener(null)
@@ -515,9 +612,10 @@ class BannerOverlayManager private constructor(context: Context) {
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
-                    pressTarget.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
-                    v.animate()
+                    container.animate()
                         .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
                         .alpha(1f)
                         .setDuration(160L)
                         .setListener(null)
@@ -530,15 +628,13 @@ class BannerOverlayManager private constructor(context: Context) {
         }
     }
 
-    private fun handleBannerTap() {
-        val pendingIntent = currentContentIntent
-        val pkg = currentPackageName
+    private fun handleBannerTap(entry: BannerEntry) {
+        val pendingIntent = entry.contentIntent
+        val pkg = entry.sourcePackage
 
-        if (!isPreviewVisible) {
+        if (!entry.isPreview) {
             var opened = false
 
-            // 1. Primary: invoke notification's exact PendingIntent destination.
-            // On Android 14+ (API 34+), explicitly allow background activity start from overlay.
             if (pendingIntent != null) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -564,7 +660,6 @@ class BannerOverlayManager private constructor(context: Context) {
                 }
             }
 
-            // 2. Fallback: launch the source app cleanly if PendingIntent was null or canceled.
             if (!opened && !pkg.isNullOrBlank()) {
                 try {
                     val launchIntent = appContext.packageManager.getLaunchIntentForPackage(pkg)
@@ -582,28 +677,7 @@ class BannerOverlayManager private constructor(context: Context) {
             }
         }
 
-        dismissBanner(animate = true)
-    }
-
-    private fun removeViewImmediately() {
-        val view = binding?.root
-        binding = null
-        layoutParams = null
-        isPreviewVisible = false
-        isDismissing = false
-        currentPackageName = null
-        currentContentIntent = null
-
-        if (view != null) {
-            view.animate().setListener(null).cancel()
-            try {
-                windowManager.removeViewImmediate(view)
-            } catch (_: IllegalArgumentException) {
-                // Already detached
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to remove overlay view", e)
-            }
-        }
+        dismissEntry(entry, animate = true)
     }
 
     private fun dp(value: Int): Int =
@@ -617,9 +691,9 @@ class BannerOverlayManager private constructor(context: Context) {
 
     companion object {
         private const val TAG = "BannerOverlayManager"
-        private const val AUTO_DISMISS_MS = 3500L
+        private const val MAX_STACKED_BANNERS = 3
         private const val PREVIEW_HIDE_DELAY_MS = 1500L
-        private const val SLIDE_IN_MS = 260L
+        private const val POP_DOWN_MS = 360L
         private const val FADE_OUT_MS = 220L
 
         @Volatile

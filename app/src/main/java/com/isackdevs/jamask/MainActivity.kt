@@ -23,6 +23,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.isackdevs.jamask.databinding.ActivityMainBinding
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -40,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingSoundPackage: String? = null
     private var pendingSoundAppName: String? = null
     private var overlayWarningShownInGesture = false
+    private var testBurstCount = 0
 
     private val pickSoundLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -80,8 +82,17 @@ class MainActivity : AppCompatActivity() {
                 return@registerForActivityResult
             }
 
-            prefs.setGlobalSound(uri.toString(), displayName)
+            val packages = allApps.map { it.packageName }
+            prefs.applyGlobalToAll(packages, uri.toString(), displayName)
+            allApps = allApps.map { info ->
+                info.copy(
+                    isEnabled = true,
+                    soundUri = uri.toString(),
+                    soundName = displayName
+                )
+            }
             updateGlobalSoundUI()
+            applyFilter()
             Toast.makeText(
                 this,
                 getString(R.string.global_sound_saved, displayName),
@@ -106,7 +117,7 @@ class MainActivity : AppCompatActivity() {
 
         applyWindowInsets()
         setupPermissionsSection()
-        setupPositionAndSizeSliders()
+        setupBannerControls()
         setupGlobalApplyCard()
         setupAppList()
         loadInstalledApps()
@@ -200,7 +211,16 @@ class MainActivity : AppCompatActivity() {
     private fun currentScalePercent(): Int =
         binding.seekBarSize.progress + PrefsManager.MIN_BANNER_SCALE
 
-    private fun setupPositionAndSizeSliders() {
+    private fun currentDurationMs(): Long =
+        PrefsManager.MIN_DURATION_MS + binding.seekBarDuration.progress * PrefsManager.DURATION_STEP_MS
+
+    private fun currentThemeMode(): Int = when (binding.toggleBannerTheme.checkedButtonId) {
+        R.id.btnThemeLight -> PrefsManager.THEME_LIGHT
+        R.id.btnThemeDark -> PrefsManager.THEME_DARK
+        else -> PrefsManager.THEME_AUTO
+    }
+
+    private fun setupBannerControls() {
         val metrics = resources.displayMetrics
         val maxWidth = maxOf(0, metrics.widthPixels)
         val maxHeight = maxOf(0, metrics.heightPixels)
@@ -208,27 +228,57 @@ class MainActivity : AppCompatActivity() {
         binding.seekBarX.max = maxWidth
         binding.seekBarY.max = maxHeight
         binding.seekBarSize.max = PrefsManager.MAX_BANNER_SCALE - PrefsManager.MIN_BANNER_SCALE
+        binding.seekBarDuration.max =
+            ((PrefsManager.MAX_DURATION_MS - PrefsManager.MIN_DURATION_MS) / PrefsManager.DURATION_STEP_MS).toInt()
 
         val initialX = prefs.getBannerX(dp(10)).coerceIn(0, maxWidth)
         val initialY = prefs.getBannerY(dp(48)).coerceIn(0, maxHeight)
         val initialScale = prefs.getBannerScale()
+        val initialDuration = prefs.getBannerDurationMs()
+        val initialTheme = prefs.getBannerThemeMode()
 
         binding.seekBarX.progress = initialX
         binding.seekBarY.progress = initialY
         binding.seekBarSize.progress = initialScale - PrefsManager.MIN_BANNER_SCALE
-        updateSliderLabels(initialX, initialY, initialScale)
+        binding.seekBarDuration.progress =
+            ((initialDuration - PrefsManager.MIN_DURATION_MS) / PrefsManager.DURATION_STEP_MS).toInt()
 
-        val listener = object : SeekBar.OnSeekBarChangeListener {
+        updateSliderLabels(initialX, initialY, initialScale, initialDuration)
+
+        val initialThemeButton = when (initialTheme) {
+            PrefsManager.THEME_LIGHT -> R.id.btnThemeLight
+            PrefsManager.THEME_DARK -> R.id.btnThemeDark
+            else -> R.id.btnThemeAuto
+        }
+        binding.toggleBannerTheme.check(initialThemeButton)
+
+        binding.toggleBannerTheme.addOnButtonCheckedListener { _, _, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            val mode = currentThemeMode()
+            prefs.saveBannerThemeMode(mode)
+            if (overlayManager.canDrawOverlays()) {
+                overlayManager.showPreviewBanner(
+                    binding.seekBarX.progress,
+                    binding.seekBarY.progress,
+                    currentScalePercent(),
+                    mode
+                )
+                overlayManager.scheduleHidePreview(PREVIEW_HIDE_DELAY_MS)
+            }
+        }
+
+        val livePreviewListener = object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val x = binding.seekBarX.progress
                 val y = binding.seekBarY.progress
                 val scale = currentScalePercent()
-                updateSliderLabels(x, y, scale)
+                val duration = currentDurationMs()
+                updateSliderLabels(x, y, scale, duration)
 
                 if (!fromUser) return
 
                 if (overlayManager.canDrawOverlays()) {
-                    overlayManager.updatePreview(x, y, scale)
+                    overlayManager.updatePreview(x, y, scale, currentThemeMode())
                 }
             }
 
@@ -239,7 +289,8 @@ class MainActivity : AppCompatActivity() {
                     overlayManager.showPreviewBanner(
                         binding.seekBarX.progress,
                         binding.seekBarY.progress,
-                        currentScalePercent()
+                        currentScalePercent(),
+                        currentThemeMode()
                     )
                 } else if (!overlayWarningShownInGesture) {
                     overlayWarningShownInGesture = true
@@ -264,37 +315,64 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.seekBarX.setOnSeekBarChangeListener(listener)
-        binding.seekBarY.setOnSeekBarChangeListener(listener)
-        binding.seekBarSize.setOnSeekBarChangeListener(listener)
+        binding.seekBarX.setOnSeekBarChangeListener(livePreviewListener)
+        binding.seekBarY.setOnSeekBarChangeListener(livePreviewListener)
+        binding.seekBarSize.setOnSeekBarChangeListener(livePreviewListener)
 
+        binding.seekBarDuration.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                updateDurationLabel(currentDurationMs())
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
+                prefs.saveBannerDurationMs(currentDurationMs())
+            }
+        })
+
+        // Tapping Test repeatedly demonstrates the stacked pop-down animation too!
         binding.btnTestBanner.setOnClickListener {
             if (!overlayManager.canDrawOverlays()) {
                 Toast.makeText(this, R.string.toast_overlay_required, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val x = binding.seekBarX.progress
-            val y = binding.seekBarY.progress
-            val scale = currentScalePercent()
+            testBurstCount += 1
+            val message = if (testBurstCount % 2 == 1) {
+                getString(R.string.test_message)
+            } else {
+                "Stacked notification #$testBurstCount — swipe up or wait to dismiss"
+            }
             overlayManager.showNotificationBanner(
                 title = getString(R.string.test_title),
-                message = getString(R.string.test_message),
+                message = message,
                 icon = ContextCompat.getDrawable(this, R.drawable.ic_preview_avatar),
                 appBadgeIcon = ContextCompat.getDrawable(this, R.mipmap.ic_launcher_round),
                 timeLabel = getString(R.string.preview_time),
-                x = x,
-                y = y,
-                scalePercent = scale,
+                x = binding.seekBarX.progress,
+                y = binding.seekBarY.progress,
+                scalePercent = currentScalePercent(),
+                themeMode = currentThemeMode(),
+                durationMs = currentDurationMs(),
                 sourcePackage = null,
                 contentIntent = null
             )
         }
     }
 
-    private fun updateSliderLabels(x: Int, y: Int, scalePercent: Int) {
+    private fun updateSliderLabels(x: Int, y: Int, scalePercent: Int, durationMs: Long) {
         binding.tvValueX.text = getString(R.string.coords_format, x)
         binding.tvValueY.text = getString(R.string.coords_format, y)
         binding.tvValueSize.text = getString(R.string.scale_format, scalePercent)
+        updateDurationLabel(durationMs)
+    }
+
+    private fun updateDurationLabel(durationMs: Long) {
+        val seconds = durationMs / 1000.0
+        binding.tvValueDuration.text = String.format(Locale.US, "%.1fs", seconds)
     }
 
     private fun setupGlobalApplyCard() {

@@ -12,13 +12,19 @@
     <string name="status_granted">Granted</string>
     <string name="status_missing">Missing</string>
 
-    <string name="section_position">Live Banner Position &amp; Size</string>
+    <string name="section_position">Position, Size, Style &amp; Duration</string>
     <string name="position_hint">Drag sliders to move or resize the live preview. Release to save.</string>
     <string name="label_horizontal_x">Horizontal (X)</string>
     <string name="label_vertical_y">Vertical (Y)</string>
     <string name="label_size_scale">Banner Size</string>
+    <string name="label_duration">Notification Duration</string>
+    <string name="label_banner_theme">Banner Glass Theme</string>
+    <string name="theme_auto">Auto</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
     <string name="coords_format">%1$d px</string>
     <string name="scale_format">%1$d%%</string>
+    <string name="duration_format">%1$.1fs</string>
     <string name="btn_test_banner">Test</string>
     <string name="toast_overlay_required">Grant Overlay Permission first to preview the banner.</string>
     <string name="preview_title">JaMask Preview</string>
@@ -27,13 +33,13 @@
     <string name="test_title">Ankur</string>
     <string name="test_message">The office meeting is today. Will you be there?</string>
 
-    <string name="section_global">Apply to Every App</string>
-    <string name="global_hint">Pick one custom notification sound and apply your banner to all apps at once.</string>
+    <string name="section_global">Global Banner &amp; Sound</string>
+    <string name="global_hint">Enabled automatically for all apps (installed &amp; new). Pick a global sound to apply it everywhere automatically.</string>
     <string name="global_no_sound">No global sound selected</string>
     <string name="btn_pick_global_sound">Pick Sound</string>
     <string name="btn_apply_all">Apply to All</string>
     <string name="btn_disable_all">All Off</string>
-    <string name="global_sound_saved">Global sound ready: %1$s</string>
+    <string name="global_sound_saved">Applied \"%1$s\" to all apps</string>
     <string name="global_applied_with_sound">Applied banner &amp; \"%1$s\" to %2$d apps</string>
     <string name="global_applied_no_sound">Enabled custom banner for %1$d apps</string>
     <string name="global_disabled_all">Disabled custom banners for all apps</string>
