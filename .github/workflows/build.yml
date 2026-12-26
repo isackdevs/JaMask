@@ -86,23 +86,23 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APKs to GitHub Release (v1.5.0)
+      - name: Publish APKs to GitHub Release (v1.6.0)
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if gh release view v1.5.0 >/dev/null 2>&1; then
-            gh release upload v1.5.0 \
+          if gh release view v1.6.0 >/dev/null 2>&1; then
+            gh release upload v1.6.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --clobber
           else
-            gh release create v1.5.0 \
+            gh release create v1.6.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --target "${{ github.sha }}" \
-              --title "JaMask v1.5.0" \
-              --notes "Fix WhatsApp & social media call banner detection (fix active-call false positive, channel/text detection, smart sibling 2-action pairing, listener requestRebind) + built-in Copyable Debug Log dialog." \
+              --title "JaMask v1.6.0" \
+              --notes "Fix MBWhatsApp/WhatsApp numeric call channels (RankingMap channel name lookup), RemoteViews call detection, stop unnecessary requestRebind disconnects, suppress 'Call Information' cleanup ping, and log all skipped ongoing/group-summary notifications." \
               --prerelease
           fi

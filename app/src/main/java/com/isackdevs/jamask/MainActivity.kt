@@ -150,7 +150,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionStatuses()
-        if (isNotificationAccessGranted()) {
+        // Only request rebind when actually disconnected so we don't drop live call notifications.
+        if (isNotificationAccessGranted() && !BannerNotificationListener.isConnected) {
             try {
                 NotificationListenerService.requestRebind(
                     ComponentName(this, BannerNotificationListener::class.java)

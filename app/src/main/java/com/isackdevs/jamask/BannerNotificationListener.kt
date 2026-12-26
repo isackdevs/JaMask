@@ -49,11 +49,25 @@ class BannerNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        isConnected = true
         callStateMonitor.startIfPermitted()
         NotifDebugLog.log(packageName, "LISTENER_CONNECTED", "NotificationListenerService bound & ready")
     }
 
+    override fun onListenerDisconnected() {
+        isConnected = false
+        super.onListenerDisconnected()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        handleNotificationPosted(sbn, null)
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
+        handleNotificationPosted(sbn, rankingMap)
+    }
+
+    private fun handleNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
@@ -68,6 +82,10 @@ class BannerNotificationListener : NotificationListenerService() {
         } else {
             ""
         }
+
+        // Resolve human-readable channel name from RankingMap (catches numeric channel IDs like MBWhatsApp's ch=22!)
+        val channelName = resolveChannelName(sbn.key, rankingMap)
+
         val rawTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
         val rawText = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
             ?: extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
@@ -76,11 +94,16 @@ class BannerNotificationListener : NotificationListenerService() {
 
         val isMissedCall = category == NotificationCompat.CATEGORY_MISSED_CALL
         val isCallCategory = category == Notification.CATEGORY_CALL
+        val isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val hasFullScreenIntent = notification.fullScreenIntent != null
+        val hasCustomView = @Suppress("DEPRECATION") (
+            notification.contentView != null || notification.bigContentView != null
+            )
         val isOngoing = sbn.isOngoing ||
             (flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
             (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
         val showChronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true
+        val callAudioActive = isCallAudioActive()
 
         val callType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             extras?.getInt(Notification.EXTRA_CALL_TYPE, -1) ?: -1
@@ -88,32 +111,37 @@ class BannerNotificationListener : NotificationListenerService() {
             -1
         }
 
-        // Ignore duplicate group summary notifications.
-        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
-            return
-        }
-
         val combinedTextLower = listOfNotNull(
+            rawTitle,
             rawText,
             extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
             extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             notification.tickerText?.toString()
         ).joinToString(" ").lowercase(Locale.ROOT)
 
-        val channelLower = channelId.lowercase(Locale.ROOT)
-        val channelLooksLikeCall = channelLower.contains("call") ||
-            channelLower.contains("voip") ||
-            channelLower.contains("ring")
-
+        val channelInfoLower = "$channelId $channelName".lowercase(Locale.ROOT)
+        val channelLooksLikeCall = CALL_CHANNEL_KEYWORDS.any { channelInfoLower.contains(it) }
         val textLooksLikeIncomingCall = INCOMING_TEXT_KEYWORDS.any { combinedTextLower.contains(it) }
+        val isKnownNoiseTitle = rawTitle.equals("Call Information", ignoreCase = true) ||
+            rawTitle.equals("Checking for new messages", ignoreCase = true)
+
+        val diagSummary = "cat=$category ch=$channelId chName=$channelName ong=$isOngoing " +
+            "grp=$isGroupSummary fs=$hasFullScreenIntent rv=$hasCustomView chrono=$showChronometer " +
+            "callType=$callType audio=$callAudioActive title=${rawTitle.orEmpty()} text=${rawText.orEmpty()}"
+
+        // Ignore duplicate group summary notifications (but log non-system ones for debugging!).
+        if (isGroupSummary) {
+            if (!isSystemNoisePackage(pkg)) {
+                NotifDebugLog.log(pkg, "SKIP_GROUP_SUMMARY", diagSummary)
+            }
+            return
+        }
 
         val appEnabled = prefs.isAppEnabled(pkg)
         if (!appEnabled) {
-            NotifDebugLog.log(
-                pkg,
-                "SKIP_DISABLED",
-                "cat=$category ch=$channelId ong=$isOngoing title=${rawTitle.orEmpty()}"
-            )
+            if (!isSystemNoisePackage(pkg)) {
+                NotifDebugLog.log(pkg, "SKIP_DISABLED", diagSummary)
+            }
             return
         }
 
@@ -122,11 +150,7 @@ class BannerNotificationListener : NotificationListenerService() {
             (callType == Notification.CallStyle.CALL_TYPE_ONGOING ||
                 callType == Notification.CallStyle.CALL_TYPE_SCREENING)
         ) {
-            NotifDebugLog.log(
-                pkg,
-                "DISMISS_CALL_ONGOING",
-                "cat=$category callType=$callType ch=$channelId title=${rawTitle.orEmpty()}"
-            )
+            NotifDebugLog.log(pkg, "DISMISS_CALL_ONGOING", diagSummary)
             overlayManager.dismissCallByNotificationKey(sbn.key)
             return
         }
@@ -154,7 +178,7 @@ class BannerNotificationListener : NotificationListenerService() {
             (showChronometer || (
                 callActions?.acceptIntent == null &&
                     callActions?.declineWasExplicitHangup == true &&
-                    callActions.declineWasIncomingReject.not() &&
+                    !callActions.declineWasIncomingReject &&
                     !hasFullScreenIntent &&
                     !textLooksLikeIncomingCall
                 ))
@@ -163,19 +187,22 @@ class BannerNotificationListener : NotificationListenerService() {
             NotifDebugLog.log(
                 pkg,
                 "SKIP_ACTIVE_CALL",
-                "cat=$category ch=$channelId chrono=$showChronometer fs=$hasFullScreenIntent acts=${callActions?.actionLabels}"
+                "$diagSummary acts=${callActions?.actionLabels}"
             )
             overlayManager.dismissCallByNotificationKey(sbn.key)
             return
         }
 
-        val isIncomingCall = !isMissedCall && when {
+        // Broad incoming call detection (works for standard Phone, WhatsApp, MBWhatsApp,
+        // Instagram, Telegram, Messenger, Discord, etc.)
+        val isIncomingCall = !isMissedCall && !isKnownNoiseTitle && when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 callType == Notification.CallStyle.CALL_TYPE_INCOMING -> true
-            isCallCategory && (isOngoing || hasFullScreenIntent || hasAnyCallAction || textLooksLikeIncomingCall) -> true
+            isCallCategory && (isOngoing || hasFullScreenIntent || hasAnyCallAction || textLooksLikeIncomingCall || hasCustomView) -> true
             hasBothCallActions -> true
-            textLooksLikeIncomingCall && (isOngoing || hasFullScreenIntent || hasAnyCallAction || channelLooksLikeCall) -> true
-            channelLooksLikeCall && isOngoing && (hasFullScreenIntent || hasAnyCallAction) -> true
+            textLooksLikeIncomingCall && (isOngoing || hasFullScreenIntent || hasAnyCallAction || channelLooksLikeCall || hasCustomView) -> true
+            channelLooksLikeCall && isOngoing && (hasFullScreenIntent || hasAnyCallAction || hasCustomView || callAudioActive) -> true
+            hasFullScreenIntent && isOngoing && (hasAnyCallAction || hasCustomView || callAudioActive) -> true
             else -> false
         }
 
@@ -186,8 +213,10 @@ class BannerNotificationListener : NotificationListenerService() {
                 callType != -1 ||
                 hasFullScreenIntent ||
                 hasAnyCallAction ||
+                channelLooksLikeCall ||
                 textLooksLikeIncomingCall ||
-                isCallAudioActive()
+                isKnownNoiseTitle ||
+                callAudioActive
             )
 
         val defaultX = dp(10)
@@ -216,10 +245,8 @@ class BannerNotificationListener : NotificationListenerService() {
             // Fallback to fullScreenIntent if contentIntent is missing so Accept always opens the call screen.
             val openIntent = notification.contentIntent ?: notification.fullScreenIntent
 
-            val details = "cat=$category ch=$channelId ong=$isOngoing fs=$hasFullScreenIntent " +
-                "callType=$callType acc=${callActions.acceptIntent != null} " +
-                "dec=${callActions.declineIntent != null} acts=${callActions.actionLabels} " +
-                "title=$title text=$message"
+            val details = "$diagSummary acc=${callActions.acceptIntent != null} " +
+                "dec=${callActions.declineIntent != null} acts=${callActions.actionLabels}"
             Log.d(TAG, "SHOWN_CALL | $pkg | $details")
             NotifDebugLog.log(pkg, "SHOWN_CALL", details)
 
@@ -241,16 +268,16 @@ class BannerNotificationListener : NotificationListenerService() {
             return
         }
 
+        // Ignore WhatsApp/MBWhatsApp dummy foreground cleanup pings like "Call Information"
+        if (isKnownNoiseTitle) {
+            NotifDebugLog.log(pkg, "SKIP_NOISE", "$diagSummary acts=${callActions?.actionLabels}")
+            return
+        }
+
         // --- 2. Regular Notifications (ignore ongoing/persistent/foreground service items) ---
         if (isOngoing) {
-            // Log only potentially interesting ongoing items (e.g. calls we might want to inspect)
-            if (isCallCategory || channelLooksLikeCall || hasFullScreenIntent || textLooksLikeIncomingCall) {
-                NotifDebugLog.log(
-                    pkg,
-                    "SKIP_ONGOING",
-                    "cat=$category ch=$channelId fs=$hasFullScreenIntent callType=$callType " +
-                        "acts=${callActions?.actionLabels} title=${rawTitle.orEmpty()} text=${rawText.orEmpty()}"
-                )
+            if (!isSystemNoisePackage(pkg)) {
+                NotifDebugLog.log(pkg, "SKIP_ONGOING", "$diagSummary acts=${callActions?.actionLabels}")
             }
             return
         }
@@ -266,7 +293,7 @@ class BannerNotificationListener : NotificationListenerService() {
         NotifDebugLog.log(
             pkg,
             if (isCallRelated) "SHOWN_NO_SOUND" else "SHOWN_NORMAL",
-            "cat=$category ch=$channelId callAudio=${isCallAudioActive()} title=$title"
+            "$diagSummary acts=${callActions?.actionLabels}"
         )
 
         overlayManager.showNotificationBanner(
@@ -297,6 +324,25 @@ class BannerNotificationListener : NotificationListenerService() {
         val key = sbn?.key ?: return
         overlayManager.dismissCallByNotificationKey(key)
     }
+
+    private fun resolveChannelName(key: String?, rankingMap: RankingMap?): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || key == null || rankingMap == null) {
+            return ""
+        }
+        return try {
+            val ranking = Ranking()
+            if (rankingMap.getRanking(key, ranking)) {
+                ranking.channel?.name?.toString().orEmpty()
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun isSystemNoisePackage(pkg: String): Boolean =
+        pkg == "android" || pkg == "com.android.systemui"
 
     private fun isCallAudioActive(): Boolean {
         val mode = try {
@@ -397,18 +443,14 @@ class BannerNotificationListener : NotificationListenerService() {
             }
         }
 
-        // 4. Smart sibling pairing when exactly 2 actions exist on a call notification:
-        //    e.g. ["Decline", "Video"] or ["Tolak", "Audio"] or unlabeled icon buttons.
+        // 4. Smart sibling pairing when exactly 2 actions exist on a call notification
         if (looksLikeCall && allActions.size == 2) {
             if (acceptIntent == null && declineIntent != null && matchedDeclineIdx in 0..1) {
-                val otherIdx = 1 - matchedDeclineIdx
-                acceptIntent = allActions[otherIdx].second
+                acceptIntent = allActions[1 - matchedDeclineIdx].second
             } else if (declineIntent == null && acceptIntent != null && matchedAcceptIdx in 0..1) {
-                val otherIdx = 1 - matchedAcceptIdx
-                declineIntent = allActions[otherIdx].second
+                declineIntent = allActions[1 - matchedAcceptIdx].second
                 declineWasIncomingReject = true
             } else if (acceptIntent == null && declineIntent == null) {
-                // Android CallStyle & WhatsApp place Decline first (0) and Accept second (1).
                 declineIntent = allActions[0].second
                 acceptIntent = allActions[1].second
                 declineWasIncomingReject = true
@@ -534,6 +576,7 @@ class BannerNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        isConnected = false
         callStateMonitor.stop()
         stopActivePlayer()
         super.onDestroy()
@@ -560,6 +603,17 @@ class BannerNotificationListener : NotificationListenerService() {
     companion object {
         private const val TAG = "BannerNotifListener"
 
+        @Volatile
+        var isConnected: Boolean = false
+            private set
+
+        private val CALL_CHANNEL_KEYWORDS = listOf(
+            "call",
+            "voip",
+            "ring",
+            "panggilan"
+        )
+
         private val INCOMING_TEXT_KEYWORDS = listOf(
             "incoming",
             "is calling",
@@ -571,7 +625,9 @@ class BannerNotificationListener : NotificationListenerService() {
             "panggilan masuk",
             "panggilan suara",
             "panggilan video",
-            "sedang memanggil"
+            "panggilan audio",
+            "sedang memanggil",
+            "panggilan"
         )
 
         private val ACCEPT_KEYWORDS = listOf(
