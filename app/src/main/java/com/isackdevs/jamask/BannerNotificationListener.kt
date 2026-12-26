@@ -38,6 +38,12 @@ class BannerNotificationListener : NotificationListenerService() {
         val actionLabels: List<String>
     )
 
+    private data class AlarmActionPair(
+        val snoozeIntent: PendingIntent?,
+        val stopIntent: PendingIntent?,
+        val actionLabels: List<String>
+    )
+
     override fun onCreate() {
         super.onCreate()
         prefs = PrefsManager(applicationContext)
@@ -145,6 +151,61 @@ class BannerNotificationListener : NotificationListenerService() {
             return
         }
 
+        val defaultX = dp(10)
+        val defaultY = dp(48)
+        val x = prefs.getBannerX(defaultX)
+        val y = prefs.getBannerY(defaultY)
+        val scalePercent = prefs.getBannerScale()
+        val themeMode = prefs.getBannerThemeMode()
+        val appLabel = resolveAppLabel(pkg)
+        val appIcon = resolveAppIcon(pkg)
+
+        // --- 0. Alarm / Timer Detection (runs BEFORE call detection so alarms never show phone icons!) ---
+        val isAlarmCategory = category == Notification.CATEGORY_ALARM
+        val channelLooksLikeAlarm = ALARM_CHANNEL_KEYWORDS.any { channelInfoLower.contains(it) }
+        val textLooksLikeAlarm = ALARM_TEXT_KEYWORDS.any { combinedTextLower.contains(it) }
+        val isAlarmNotification = !isMissedCall &&
+            !isCallCategory &&
+            callType == -1 &&
+            (isAlarmCategory ||
+                (channelLooksLikeAlarm && (isOngoing || hasFullScreenIntent)) ||
+                (textLooksLikeAlarm && hasFullScreenIntent))
+
+        if (isAlarmNotification) {
+            stopActivePlayer()
+
+            val alarmActions = extractAlarmActions(notification)
+            val title = rawTitle?.takeIf { it.isNotEmpty() } ?: appLabel
+            val message = rawText?.takeIf { it.isNotEmpty() }
+                ?: getString(R.string.alarm_fallback_message)
+            val alarmIcon = resolveSenderAvatar(notification) ?: appIcon
+            val openIntent = notification.contentIntent ?: notification.fullScreenIntent
+
+            NotifDebugLog.log(
+                pkg,
+                "SHOWN_ALARM",
+                "$diagSummary snooze=${alarmActions.snoozeIntent != null} " +
+                    "stop=${alarmActions.stopIntent != null} acts=${alarmActions.actionLabels}"
+            )
+
+            overlayManager.showAlarmBanner(
+                notificationKey = sbn.key,
+                title = title,
+                message = message,
+                icon = alarmIcon,
+                appBadgeIcon = null,
+                x = x,
+                y = y,
+                scalePercent = scalePercent,
+                themeMode = themeMode,
+                sourcePackage = pkg,
+                contentIntent = openIntent,
+                snoozeIntent = alarmActions.snoozeIntent,
+                stopIntent = alarmActions.stopIntent
+            )
+            return
+        }
+
         // --- 1. Call Detection (runs BEFORE ongoing/foreground filters!) ---
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             (callType == Notification.CallStyle.CALL_TYPE_ONGOING ||
@@ -218,15 +279,6 @@ class BannerNotificationListener : NotificationListenerService() {
                 isKnownNoiseTitle ||
                 callAudioActive
             )
-
-        val defaultX = dp(10)
-        val defaultY = dp(48)
-        val x = prefs.getBannerX(defaultX)
-        val y = prefs.getBannerY(defaultY)
-        val scalePercent = prefs.getBannerScale()
-        val themeMode = prefs.getBannerThemeMode()
-        val appLabel = resolveAppLabel(pkg)
-        val appIcon = resolveAppIcon(pkg)
 
         if (isIncomingCall && callActions != null) {
             // Stop any custom notification sound immediately when a call rings.
@@ -353,6 +405,68 @@ class BannerNotificationListener : NotificationListenerService() {
         return mode == AudioManager.MODE_RINGTONE ||
             mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION
+    }
+
+    private fun extractAlarmActions(notification: Notification): AlarmActionPair {
+        var snoozeIntent: PendingIntent? = null
+        var stopIntent: PendingIntent? = null
+
+        val allActions = ArrayList<Pair<String, PendingIntent>>()
+        val seenIntents = HashSet<PendingIntent>()
+
+        notification.actions?.forEach { action ->
+            val intent = action?.actionIntent ?: return@forEach
+            if (seenIntents.add(intent)) {
+                val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                allActions.add(label to intent)
+            }
+        }
+        try {
+            NotificationCompat.WearableExtender(notification).actions.forEach { action ->
+                val intent = action.actionIntent ?: return@forEach
+                if (seenIntents.add(intent)) {
+                    val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                    allActions.add(label to intent)
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore extender errors
+        }
+
+        var matchedSnoozeIdx = -1
+        var matchedStopIdx = -1
+
+        for (i in allActions.indices) {
+            val (label, intent) = allActions[i]
+            if (label.isEmpty()) continue
+            if (snoozeIntent == null && ALARM_SNOOZE_KEYWORDS.any { label.contains(it) }) {
+                snoozeIntent = intent
+                matchedSnoozeIdx = i
+            } else if (stopIntent == null && ALARM_STOP_KEYWORDS.any { label.contains(it) }) {
+                stopIntent = intent
+                matchedStopIdx = i
+            }
+        }
+
+        // Pair sibling action if an alarm has exactly 2 buttons and only 1 (or 0) matched keywords.
+        if (allActions.size == 2) {
+            if (snoozeIntent == null && stopIntent != null && matchedStopIdx in 0..1) {
+                snoozeIntent = allActions[1 - matchedStopIdx].second
+            } else if (stopIntent == null && snoozeIntent != null && matchedSnoozeIdx in 0..1) {
+                stopIntent = allActions[1 - matchedSnoozeIdx].second
+            } else if (snoozeIntent == null && stopIntent == null) {
+                snoozeIntent = allActions[0].second
+                stopIntent = allActions[1].second
+            }
+        } else if (allActions.size == 1 && snoozeIntent == null && stopIntent == null) {
+            stopIntent = allActions[0].second
+        }
+
+        return AlarmActionPair(
+            snoozeIntent = snoozeIntent,
+            stopIntent = stopIntent,
+            actionLabels = allActions.map { it.first.ifEmpty { "<empty>" } }
+        )
     }
 
     private fun extractCallActions(
@@ -606,6 +720,42 @@ class BannerNotificationListener : NotificationListenerService() {
         @Volatile
         var isConnected: Boolean = false
             private set
+
+        private val ALARM_CHANNEL_KEYWORDS = listOf(
+            "alarm",
+            "timer",
+            "penggera"
+        )
+
+        private val ALARM_TEXT_KEYWORDS = listOf(
+            "swipe to stop",
+            "alarm",
+            "snooze",
+            "penggera"
+        )
+
+        private val ALARM_SNOOZE_KEYWORDS = listOf(
+            "snooze",
+            "tunda",
+            "later",
+            "sleep",
+            "5 min",
+            "10 min"
+        )
+
+        private val ALARM_STOP_KEYWORDS = listOf(
+            "dismiss",
+            "stop",
+            "turn off",
+            "switch off",
+            "end",
+            "cancel",
+            "clear",
+            "henti",
+            "matikan",
+            "tutup",
+            "batal"
+        )
 
         private val CALL_CHANNEL_KEYWORDS = listOf(
             "call",

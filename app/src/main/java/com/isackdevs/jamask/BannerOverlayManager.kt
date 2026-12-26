@@ -53,11 +53,14 @@ class BannerOverlayManager private constructor(context: Context) {
         val layoutParams: WindowManager.LayoutParams,
         val isPreview: Boolean,
         val isCall: Boolean,
+        val isAlarm: Boolean,
         var notificationKey: String?,
         var sourcePackage: String?,
         var contentIntent: PendingIntent?,
         var acceptIntent: PendingIntent? = null,
         var declineIntent: PendingIntent? = null,
+        var snoozeIntent: PendingIntent? = null,
+        var stopIntent: PendingIntent? = null,
         var acceptFallback: (() -> Unit)? = null,
         var declineFallback: (() -> Unit)? = null,
         var isDismissing: Boolean = false
@@ -91,9 +94,9 @@ class BannerOverlayManager private constructor(context: Context) {
                 removeEntryImmediately(it)
             }
 
-            // Cap stack size (prefer evicting oldest non-call banner first so live calls stay visible).
+            // Cap stack size (prefer evicting oldest non-call/non-alarm banner first).
             while (activeBanners.size >= MAX_STACKED_BANNERS) {
-                val oldestToEvict = activeBanners.firstOrNull { !it.isCall } ?: activeBanners.first()
+                val oldestToEvict = activeBanners.firstOrNull { !it.isCall && !it.isAlarm } ?: activeBanners.first()
                 removeEntryImmediately(oldestToEvict)
             }
 
@@ -116,11 +119,14 @@ class BannerOverlayManager private constructor(context: Context) {
                 themeMode = themeMode,
                 isPreview = false,
                 isCall = false,
+                isAlarm = false,
                 notificationKey = null,
                 sourcePackage = sourcePackage,
                 contentIntent = contentIntent,
                 acceptIntent = null,
                 declineIntent = null,
+                snoozeIntent = null,
+                stopIntent = null,
                 acceptFallback = null,
                 declineFallback = null
             ) ?: return@post
@@ -217,7 +223,7 @@ class BannerOverlayManager private constructor(context: Context) {
             }
 
             while (activeBanners.size >= MAX_STACKED_BANNERS) {
-                val oldestToEvict = activeBanners.firstOrNull { !it.isCall } ?: activeBanners.first()
+                val oldestToEvict = activeBanners.firstOrNull { !it.isCall && !it.isAlarm } ?: activeBanners.first()
                 removeEntryImmediately(oldestToEvict)
             }
 
@@ -233,11 +239,14 @@ class BannerOverlayManager private constructor(context: Context) {
                 themeMode = themeMode,
                 isPreview = false,
                 isCall = true,
+                isAlarm = false,
                 notificationKey = notificationKey,
                 sourcePackage = sourcePackage,
                 contentIntent = contentIntent,
                 acceptIntent = acceptIntent,
                 declineIntent = declineIntent,
+                snoozeIntent = null,
+                stopIntent = null,
                 acceptFallback = acceptFallback,
                 declineFallback = declineFallback
             ) ?: return@post
@@ -251,11 +260,105 @@ class BannerOverlayManager private constructor(context: Context) {
         }
     }
 
+    fun showAlarmBanner(
+        notificationKey: String?,
+        title: String,
+        message: String,
+        icon: Drawable?,
+        appBadgeIcon: Drawable? = null,
+        x: Int,
+        y: Int,
+        scalePercent: Int = PrefsManager.DEFAULT_BANNER_SCALE,
+        themeMode: Int = PrefsManager.THEME_AUTO,
+        sourcePackage: String?,
+        contentIntent: PendingIntent?,
+        snoozeIntent: PendingIntent?,
+        stopIntent: PendingIntent?
+    ) {
+        mainHandler.post {
+            if (!canDrawOverlays()) return@post
+
+            val clampedScale = scalePercent.coerceIn(
+                PrefsManager.MIN_BANNER_SCALE,
+                PrefsManager.MAX_BANNER_SCALE
+            )
+            currentScalePercent = clampedScale
+            currentThemeMode = themeMode
+
+            // Avoid stacking duplicate banners when the same ringing alarm notification updates.
+            if (!notificationKey.isNullOrBlank()) {
+                val existingAlarm = activeBanners.lastOrNull {
+                    it.isAlarm && !it.isDismissing && it.notificationKey == notificationKey
+                }
+                if (existingAlarm != null && existingAlarm.binding.root.isAttachedToWindow) {
+                    existingAlarm.contentIntent = contentIntent ?: existingAlarm.contentIntent
+                    existingAlarm.snoozeIntent = snoozeIntent ?: existingAlarm.snoozeIntent
+                    existingAlarm.stopIntent = stopIntent ?: existingAlarm.stopIntent
+                    bindContent(
+                        existingAlarm.binding,
+                        title = title,
+                        message = message,
+                        timeLabel = "",
+                        icon = icon,
+                        appBadgeIcon = appBadgeIcon,
+                        showCallActions = false,
+                        showAlarmActions = true,
+                        hasSnoozeAction = existingAlarm.snoozeIntent != null,
+                        hasStopAction = existingAlarm.stopIntent != null
+                    )
+                    applyTheme(existingAlarm.binding, themeMode)
+                    applyScale(existingAlarm.binding, clampedScale)
+                    applyClampedPosition(existingAlarm, x, y)
+                    return@post
+                }
+            }
+
+            activeBanners.filter { it.isPreview }.toList().forEach {
+                removeEntryImmediately(it)
+            }
+
+            while (activeBanners.size >= MAX_STACKED_BANNERS) {
+                val oldestToEvict = activeBanners.firstOrNull { !it.isCall && !it.isAlarm } ?: activeBanners.first()
+                removeEntryImmediately(oldestToEvict)
+            }
+
+            val entry = attachNewBanner(
+                title = title,
+                message = message,
+                timeLabel = "",
+                icon = icon,
+                appBadgeIcon = appBadgeIcon,
+                x = x,
+                y = y,
+                scalePercent = clampedScale,
+                themeMode = themeMode,
+                isPreview = false,
+                isCall = false,
+                isAlarm = true,
+                notificationKey = notificationKey,
+                sourcePackage = sourcePackage,
+                contentIntent = contentIntent,
+                acceptIntent = null,
+                declineIntent = null,
+                snoozeIntent = snoozeIntent,
+                stopIntent = stopIntent,
+                acceptFallback = null,
+                declineFallback = null
+            ) ?: return@post
+
+            updateStackTransforms(excludeEntry = entry)
+
+            val runnable = Runnable { dismissEntry(entry, animate = true) }
+            entry.autoDismissRunnable = runnable
+            mainHandler.postDelayed(runnable, ALARM_MAX_DURATION_MS)
+        }
+    }
+
     fun dismissCallByNotificationKey(notificationKey: String?) {
         if (notificationKey.isNullOrBlank()) return
         mainHandler.post {
             activeBanners
-                .filter { it.isCall && it.notificationKey == notificationKey }
+                .filter { (it.isCall || it.isAlarm) && it.notificationKey == notificationKey }
                 .toList()
                 .forEach { dismissEntry(it, animate = true) }
         }
@@ -319,11 +422,14 @@ class BannerOverlayManager private constructor(context: Context) {
                 themeMode = themeMode,
                 isPreview = true,
                 isCall = false,
+                isAlarm = false,
                 notificationKey = null,
                 sourcePackage = null,
                 contentIntent = null,
                 acceptIntent = null,
                 declineIntent = null,
+                snoozeIntent = null,
+                stopIntent = null,
                 acceptFallback = null,
                 declineFallback = null
             )
@@ -392,11 +498,14 @@ class BannerOverlayManager private constructor(context: Context) {
         themeMode: Int,
         isPreview: Boolean,
         isCall: Boolean,
+        isAlarm: Boolean,
         notificationKey: String?,
         sourcePackage: String?,
         contentIntent: PendingIntent?,
         acceptIntent: PendingIntent?,
         declineIntent: PendingIntent?,
+        snoozeIntent: PendingIntent?,
+        stopIntent: PendingIntent?,
         acceptFallback: (() -> Unit)?,
         declineFallback: (() -> Unit)?
     ): BannerEntry? {
@@ -412,7 +521,10 @@ class BannerOverlayManager private constructor(context: Context) {
             timeLabel = timeLabel,
             icon = icon,
             appBadgeIcon = appBadgeIcon,
-            showCallActions = isCall
+            showCallActions = isCall,
+            showAlarmActions = isAlarm,
+            hasSnoozeAction = snoozeIntent != null,
+            hasStopAction = stopIntent != null
         )
         applyTheme(overlayBinding, themeMode)
         applyScale(overlayBinding, scalePercent)
@@ -439,17 +551,21 @@ class BannerOverlayManager private constructor(context: Context) {
             layoutParams = params,
             isPreview = isPreview,
             isCall = isCall,
+            isAlarm = isAlarm,
             notificationKey = notificationKey,
             sourcePackage = sourcePackage,
             contentIntent = contentIntent,
             acceptIntent = acceptIntent,
             declineIntent = declineIntent,
+            snoozeIntent = snoozeIntent,
+            stopIntent = stopIntent,
             acceptFallback = acceptFallback,
             declineFallback = declineFallback
         )
 
         setupTouchHandling(entry)
         setupCallActionButtons(entry)
+        setupAlarmActionButtons(entry)
 
         // Start above its resting position for a crisp iOS-style pop-down entrance.
         container.alpha = 0f
@@ -615,18 +731,33 @@ class BannerOverlayManager private constructor(context: Context) {
         timeLabel: String,
         icon: Drawable?,
         appBadgeIcon: Drawable?,
-        showCallActions: Boolean = false
+        showCallActions: Boolean = false,
+        showAlarmActions: Boolean = false,
+        hasSnoozeAction: Boolean = false,
+        hasStopAction: Boolean = false
     ) {
         overlayBinding.tvBannerTitle.text = title
         overlayBinding.tvBannerMessage.text = message
 
-        if (showCallActions) {
-            overlayBinding.tvBannerTime.visibility = View.GONE
-            overlayBinding.callActionsContainer.visibility = View.VISIBLE
-        } else {
-            overlayBinding.tvBannerTime.text = timeLabel
-            overlayBinding.tvBannerTime.visibility = View.VISIBLE
-            overlayBinding.callActionsContainer.visibility = View.GONE
+        when {
+            showCallActions -> {
+                overlayBinding.tvBannerTime.visibility = View.GONE
+                overlayBinding.callActionsContainer.visibility = View.VISIBLE
+                overlayBinding.alarmActionsContainer.visibility = View.GONE
+            }
+            showAlarmActions && (hasSnoozeAction || hasStopAction) -> {
+                overlayBinding.tvBannerTime.visibility = View.GONE
+                overlayBinding.callActionsContainer.visibility = View.GONE
+                overlayBinding.alarmActionsContainer.visibility = View.VISIBLE
+                overlayBinding.btnAlarmSnooze.visibility = if (hasSnoozeAction) View.VISIBLE else View.GONE
+                overlayBinding.btnAlarmStop.visibility = if (hasStopAction) View.VISIBLE else View.GONE
+            }
+            else -> {
+                overlayBinding.tvBannerTime.text = timeLabel.ifEmpty { appContext.getString(R.string.preview_time) }
+                overlayBinding.tvBannerTime.visibility = View.VISIBLE
+                overlayBinding.callActionsContainer.visibility = View.GONE
+                overlayBinding.alarmActionsContainer.visibility = View.GONE
+            }
         }
 
         if (icon != null) {
@@ -640,6 +771,18 @@ class BannerOverlayManager private constructor(context: Context) {
             overlayBinding.badgeFrame.visibility = View.VISIBLE
         } else {
             overlayBinding.badgeFrame.visibility = View.GONE
+        }
+    }
+
+    private fun setupAlarmActionButtons(entry: BannerEntry) {
+        entry.binding.btnAlarmSnooze.setOnClickListener {
+            entry.snoozeIntent?.let { sendPendingIntentWithBal(it, null) }
+            dismissEntry(entry, animate = true)
+        }
+
+        entry.binding.btnAlarmStop.setOnClickListener {
+            entry.stopIntent?.let { sendPendingIntentWithBal(it, null) }
+            dismissEntry(entry, animate = true)
         }
     }
 
@@ -817,6 +960,27 @@ class BannerOverlayManager private constructor(context: Context) {
             }
         overlayBinding.btnCallAccept.setPadding(callBtnPad, callBtnPad, callBtnPad, callBtnPad)
 
+        // Scale alarm Snooze / Stop buttons cleanly
+        val alarmGroupLp = overlayBinding.alarmActionsContainer.layoutParams as ViewGroup.MarginLayoutParams
+        alarmGroupLp.marginStart = dp(10 * scale)
+        overlayBinding.alarmActionsContainer.layoutParams = alarmGroupLp
+
+        overlayBinding.btnAlarmSnooze.layoutParams =
+            overlayBinding.btnAlarmSnooze.layoutParams.apply {
+                width = callBtnSize
+                height = callBtnSize
+            }
+        overlayBinding.btnAlarmSnooze.setPadding(callBtnPad, callBtnPad, callBtnPad, callBtnPad)
+
+        overlayBinding.btnAlarmStop.layoutParams =
+            (overlayBinding.btnAlarmStop.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                width = callBtnSize
+                height = callBtnSize
+                marginStart = dp(8 * scale)
+            }
+        val stopPad = dp(9 * scale)
+        overlayBinding.btnAlarmStop.setPadding(stopPad, stopPad, stopPad, stopPad)
+
         overlayBinding.ivBannerIcon.invalidateOutline()
         overlayBinding.ivAppBadge.invalidateOutline()
         overlayBinding.root.requestLayout()
@@ -959,6 +1123,7 @@ class BannerOverlayManager private constructor(context: Context) {
         private const val MAX_STACKED_BANNERS = 3
         private const val PREVIEW_HIDE_DELAY_MS = 1500L
         private const val CALL_MAX_DURATION_MS = 35000L
+        private const val ALARM_MAX_DURATION_MS = 60000L
         private const val POP_DOWN_MS = 360L
         private const val FADE_OUT_MS = 220L
 

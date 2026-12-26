@@ -154,6 +154,42 @@
 
         </LinearLayout>
 
+        <!-- iOS-style Alarm Snooze / Stop Buttons -->
+        <LinearLayout
+            android:id="@+id/alarmActionsContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            tools:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/btnAlarmSnooze"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn_alarm_snooze"
+                android:contentDescription="@string/alarm_snooze_desc"
+                android:elevation="2dp"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_alarm_snooze" />
+
+            <ImageButton
+                android:id="@+id/btnAlarmStop"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn_call_decline"
+                android:contentDescription="@string/alarm_stop_desc"
+                android:elevation="2dp"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_alarm_stop" />
+
+        </LinearLayout>
+
     </LinearLayout>
 
 </FrameLayout>
