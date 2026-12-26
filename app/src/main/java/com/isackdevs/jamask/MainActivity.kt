@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var currentQuery: String = ""
     private var pendingSoundPackage: String? = null
     private var pendingSoundAppName: String? = null
+    private var overlayWarningShownInGesture = false
     private var testBurstCount = 0
 
     private val phonePermissionsLauncher =
@@ -356,30 +357,68 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Precision sliders update labels & persist silently without popping up the test banner.
-        binding.seekBarX.onValueChanged = { value, _ ->
+        val handleDragStart: () -> Unit = {
+            overlayWarningShownInGesture = false
+            if (overlayManager.canDrawOverlays()) {
+                overlayManager.showPreviewBanner(
+                    currentX(),
+                    currentY(),
+                    currentScalePercent(),
+                    currentThemeMode()
+                )
+            } else if (!overlayWarningShownInGesture) {
+                overlayWarningShownInGesture = true
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.toast_overlay_required,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        val handleLivePreviewMove: () -> Unit = {
+            if (overlayManager.canDrawOverlays()) {
+                overlayManager.updatePreview(
+                    currentX(),
+                    currentY(),
+                    currentScalePercent(),
+                    currentThemeMode()
+                )
+            }
+        }
+
+        val handlePositionDragEnd: () -> Unit = {
+            prefs.saveBannerPosition(currentX(), currentY())
+            prefs.saveBannerScale(currentScalePercent())
+            if (overlayManager.canDrawOverlays()) {
+                overlayManager.scheduleHidePreview(PREVIEW_HIDE_DELAY_MS)
+            }
+        }
+
+        // Precision sliders drive the live preview smoothly as you glide the bottom handle.
+        binding.seekBarX.onDragStart = handleDragStart
+        binding.seekBarX.onValueChanged = { value, fromUser ->
             binding.tvValueX.text = getString(R.string.coords_format, value.roundToInt())
+            if (fromUser) handleLivePreviewMove()
         }
-        binding.seekBarX.onDragEnd = {
-            prefs.saveBannerPosition(currentX(), currentY())
-        }
+        binding.seekBarX.onDragEnd = { handlePositionDragEnd() }
 
-        binding.seekBarY.onValueChanged = { value, _ ->
+        binding.seekBarY.onDragStart = handleDragStart
+        binding.seekBarY.onValueChanged = { value, fromUser ->
             binding.tvValueY.text = getString(R.string.coords_format, value.roundToInt())
+            if (fromUser) handleLivePreviewMove()
         }
-        binding.seekBarY.onDragEnd = {
-            prefs.saveBannerPosition(currentX(), currentY())
-        }
+        binding.seekBarY.onDragEnd = { handlePositionDragEnd() }
 
-        binding.seekBarSize.onValueChanged = { value, _ ->
+        binding.seekBarSize.onDragStart = handleDragStart
+        binding.seekBarSize.onValueChanged = { value, fromUser ->
             binding.tvValueSize.text = getString(
                 R.string.scale_format,
                 value.roundToInt().coerceIn(PrefsManager.MIN_BANNER_SCALE, PrefsManager.MAX_BANNER_SCALE)
             )
+            if (fromUser) handleLivePreviewMove()
         }
-        binding.seekBarSize.onDragEnd = {
-            prefs.saveBannerScale(currentScalePercent())
-        }
+        binding.seekBarSize.onDragEnd = { handlePositionDragEnd() }
 
         binding.seekBarDuration.onValueChanged = { value, _ ->
             updateDurationLabel(

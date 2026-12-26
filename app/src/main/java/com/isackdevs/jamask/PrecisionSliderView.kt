@@ -32,6 +32,7 @@ class PrecisionSliderView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    var onDragStart: (() -> Unit)? = null
     var onValueChanged: ((value: Float, fromUser: Boolean) -> Unit)? = null
     var onDragEnd: ((value: Float) -> Unit)? = null
 
@@ -283,6 +284,7 @@ class PrecisionSliderView @JvmOverloads constructor(
                     isDragging = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     animatePress(true)
+                    onDragStart?.invoke()
                 } else {
                     grabOffsetX = 0f
                     isDragging = false
@@ -304,6 +306,7 @@ class PrecisionSliderView @JvmOverloads constructor(
                     isDragging = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     animatePress(true)
+                    onDragStart?.invoke()
                     val newFraction = (event.x - trackLeft()) / trackWidth()
                     setFraction(newFraction, fromUser = true, notify = true)
                     return true
@@ -363,6 +366,7 @@ class PrecisionSliderView @JvmOverloads constructor(
 
     private fun smoothJumpTo(targetFraction: Float) {
         jumpAnimator?.cancel()
+        onDragStart?.invoke()
         val start = currentFraction
         if (abs(targetFraction - start) < 0.0005f) {
             setFraction(targetFraction, fromUser = true, notify = true)
