@@ -18,7 +18,6 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +33,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.isackdevs.jamask.databinding.ActivityMainBinding
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 class MainActivity : AppCompatActivity() {
 
@@ -50,7 +51,6 @@ class MainActivity : AppCompatActivity() {
     private var currentQuery: String = ""
     private var pendingSoundPackage: String? = null
     private var pendingSoundAppName: String? = null
-    private var overlayWarningShownInGesture = false
     private var testBurstCount = 0
 
     private val phonePermissionsLauncher =
@@ -290,11 +290,17 @@ class MainActivity : AppCompatActivity() {
         return enabledPackages.contains(packageName)
     }
 
+    private fun currentX(): Int = binding.seekBarX.value.roundToInt()
+
+    private fun currentY(): Int = binding.seekBarY.value.roundToInt()
+
     private fun currentScalePercent(): Int =
-        binding.seekBarSize.progress + PrefsManager.MIN_BANNER_SCALE
+        binding.seekBarSize.value.roundToInt()
+            .coerceIn(PrefsManager.MIN_BANNER_SCALE, PrefsManager.MAX_BANNER_SCALE)
 
     private fun currentDurationMs(): Long =
-        PrefsManager.MIN_DURATION_MS + binding.seekBarDuration.progress * PrefsManager.DURATION_STEP_MS
+        binding.seekBarDuration.value.roundToLong()
+            .coerceIn(PrefsManager.MIN_DURATION_MS, PrefsManager.MAX_DURATION_MS)
 
     private fun currentThemeMode(): Int = when (binding.toggleBannerTheme.checkedButtonId) {
         R.id.btnThemeLight -> PrefsManager.THEME_LIGHT
@@ -307,23 +313,24 @@ class MainActivity : AppCompatActivity() {
         val maxWidth = maxOf(0, metrics.widthPixels)
         val maxHeight = maxOf(0, metrics.heightPixels)
 
-        binding.seekBarX.max = maxWidth
-        binding.seekBarY.max = maxHeight
-        binding.seekBarSize.max = PrefsManager.MAX_BANNER_SCALE - PrefsManager.MIN_BANNER_SCALE
-        binding.seekBarDuration.max =
-            ((PrefsManager.MAX_DURATION_MS - PrefsManager.MIN_DURATION_MS) / PrefsManager.DURATION_STEP_MS).toInt()
-
         val initialX = prefs.getBannerX(dp(10)).coerceIn(0, maxWidth)
         val initialY = prefs.getBannerY(dp(48)).coerceIn(0, maxHeight)
         val initialScale = prefs.getBannerScale()
         val initialDuration = prefs.getBannerDurationMs()
         val initialTheme = prefs.getBannerThemeMode()
 
-        binding.seekBarX.progress = initialX
-        binding.seekBarY.progress = initialY
-        binding.seekBarSize.progress = initialScale - PrefsManager.MIN_BANNER_SCALE
-        binding.seekBarDuration.progress =
-            ((initialDuration - PrefsManager.MIN_DURATION_MS) / PrefsManager.DURATION_STEP_MS).toInt()
+        binding.seekBarX.setRange(0f, maxWidth.toFloat(), initialX.toFloat())
+        binding.seekBarY.setRange(0f, maxHeight.toFloat(), initialY.toFloat())
+        binding.seekBarSize.setRange(
+            PrefsManager.MIN_BANNER_SCALE.toFloat(),
+            PrefsManager.MAX_BANNER_SCALE.toFloat(),
+            initialScale.toFloat()
+        )
+        binding.seekBarDuration.setRange(
+            PrefsManager.MIN_DURATION_MS.toFloat(),
+            PrefsManager.MAX_DURATION_MS.toFloat(),
+            initialDuration.toFloat()
+        )
 
         updateSliderLabels(initialX, initialY, initialScale, initialDuration)
 
@@ -340,8 +347,8 @@ class MainActivity : AppCompatActivity() {
             prefs.saveBannerThemeMode(mode)
             if (overlayManager.canDrawOverlays()) {
                 overlayManager.showPreviewBanner(
-                    binding.seekBarX.progress,
-                    binding.seekBarY.progress,
+                    currentX(),
+                    currentY(),
                     currentScalePercent(),
                     mode
                 )
@@ -349,72 +356,39 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val livePreviewListener = object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val x = binding.seekBarX.progress
-                val y = binding.seekBarY.progress
-                val scale = currentScalePercent()
-                val duration = currentDurationMs()
-                updateSliderLabels(x, y, scale, duration)
-
-                if (!fromUser) return
-
-                if (overlayManager.canDrawOverlays()) {
-                    overlayManager.updatePreview(x, y, scale, currentThemeMode())
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
-                overlayWarningShownInGesture = false
-                if (overlayManager.canDrawOverlays()) {
-                    overlayManager.showPreviewBanner(
-                        binding.seekBarX.progress,
-                        binding.seekBarY.progress,
-                        currentScalePercent(),
-                        currentThemeMode()
-                    )
-                } else if (!overlayWarningShownInGesture) {
-                    overlayWarningShownInGesture = true
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.toast_overlay_required,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
-                val x = binding.seekBarX.progress
-                val y = binding.seekBarY.progress
-                val scale = currentScalePercent()
-                prefs.saveBannerPosition(x, y)
-                prefs.saveBannerScale(scale)
-                if (overlayManager.canDrawOverlays()) {
-                    overlayManager.scheduleHidePreview(PREVIEW_HIDE_DELAY_MS)
-                }
-            }
+        // Precision sliders update labels & persist silently without popping up the test banner.
+        binding.seekBarX.onValueChanged = { value, _ ->
+            binding.tvValueX.text = getString(R.string.coords_format, value.roundToInt())
+        }
+        binding.seekBarX.onDragEnd = {
+            prefs.saveBannerPosition(currentX(), currentY())
         }
 
-        binding.seekBarX.setOnSeekBarChangeListener(livePreviewListener)
-        binding.seekBarY.setOnSeekBarChangeListener(livePreviewListener)
-        binding.seekBarSize.setOnSeekBarChangeListener(livePreviewListener)
+        binding.seekBarY.onValueChanged = { value, _ ->
+            binding.tvValueY.text = getString(R.string.coords_format, value.roundToInt())
+        }
+        binding.seekBarY.onDragEnd = {
+            prefs.saveBannerPosition(currentX(), currentY())
+        }
 
-        binding.seekBarDuration.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateDurationLabel(currentDurationMs())
-            }
+        binding.seekBarSize.onValueChanged = { value, _ ->
+            binding.tvValueSize.text = getString(
+                R.string.scale_format,
+                value.roundToInt().coerceIn(PrefsManager.MIN_BANNER_SCALE, PrefsManager.MAX_BANNER_SCALE)
+            )
+        }
+        binding.seekBarSize.onDragEnd = {
+            prefs.saveBannerScale(currentScalePercent())
+        }
 
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
-                prefs.saveBannerDurationMs(currentDurationMs())
-            }
-        })
+        binding.seekBarDuration.onValueChanged = { value, _ ->
+            updateDurationLabel(
+                value.roundToLong().coerceIn(PrefsManager.MIN_DURATION_MS, PrefsManager.MAX_DURATION_MS)
+            )
+        }
+        binding.seekBarDuration.onDragEnd = {
+            prefs.saveBannerDurationMs(currentDurationMs())
+        }
 
         binding.btnTestCall.setOnClickListener {
             if (!overlayManager.canDrawOverlays()) {
@@ -427,8 +401,8 @@ class MainActivity : AppCompatActivity() {
                 message = getString(R.string.test_call_message),
                 icon = ContextCompat.getDrawable(this, R.drawable.ic_preview_avatar),
                 appBadgeIcon = ContextCompat.getDrawable(this, R.mipmap.ic_launcher_round),
-                x = binding.seekBarX.progress,
-                y = binding.seekBarY.progress,
+                x = currentX(),
+                y = currentY(),
                 scalePercent = currentScalePercent(),
                 themeMode = currentThemeMode(),
                 sourcePackage = null,
@@ -462,8 +436,8 @@ class MainActivity : AppCompatActivity() {
                 icon = ContextCompat.getDrawable(this, R.drawable.ic_preview_avatar),
                 appBadgeIcon = ContextCompat.getDrawable(this, R.mipmap.ic_launcher_round),
                 timeLabel = getString(R.string.preview_time),
-                x = binding.seekBarX.progress,
-                y = binding.seekBarY.progress,
+                x = currentX(),
+                y = currentY(),
                 scalePercent = currentScalePercent(),
                 themeMode = currentThemeMode(),
                 durationMs = currentDurationMs(),

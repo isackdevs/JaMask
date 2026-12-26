@@ -21,7 +21,7 @@
     <string name="status_optional">Optional</string>
 
     <string name="section_position">Position, Size, Style &amp; Duration</string>
-    <string name="position_hint">Drag sliders to move or resize the live preview. Release to save.</string>
+    <string name="position_hint">Glide the handle below each bar for smooth, precise control. Tap Test to preview.</string>
     <string name="label_horizontal_x">Horizontal (X)</string>
     <string name="label_vertical_y">Vertical (Y)</string>
     <string name="label_size_scale">Banner Size</string>

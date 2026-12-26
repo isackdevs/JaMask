@@ -86,23 +86,23 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APKs to GitHub Release (v1.7.0)
+      - name: Publish APKs to GitHub Release (v1.8.0)
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if gh release view v1.7.0 >/dev/null 2>&1; then
-            gh release upload v1.7.0 \
+          if gh release view v1.8.0 >/dev/null 2>&1; then
+            gh release upload v1.8.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --clobber
           else
-            gh release create v1.7.0 \
+            gh release create v1.8.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --target "${{ github.sha }}" \
-              --title "JaMask v1.7.0" \
-              --notes "Fix alarm & timer banners: replace phone Decline/Accept icons with amber Snooze (clock Zzz) and red Stop buttons, wire real Snooze/Dismiss PendingIntents, and never play custom notification sound over alarms." \
+              --title "JaMask v1.8.0" \
+              --notes "Replace all sliders with custom bottom-handled PrecisionSliderView for silky-smooth, pixel-perfect gliding (no finger obscuring the progress bar, zero step snapping), and stop popping up the test notification banner while dragging sliders." \
               --prerelease
           fi

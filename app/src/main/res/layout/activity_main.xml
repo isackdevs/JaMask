@@ -365,14 +365,12 @@
 
                 </LinearLayout>
 
-                <SeekBar
+                <com.isackdevs.jamask.PrecisionSliderView
                     android:id="@+id/seekBarX"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="10dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp" />
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp" />
 
                 <!-- Vertical Y -->
                 <LinearLayout
@@ -400,14 +398,12 @@
 
                 </LinearLayout>
 
-                <SeekBar
+                <com.isackdevs.jamask.PrecisionSliderView
                     android:id="@+id/seekBarY"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="10dp"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp" />
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp" />
 
                 <!-- Banner Size / Scale -->
                 <LinearLayout
@@ -435,16 +431,12 @@
 
                 </LinearLayout>
 
-                <SeekBar
+                <com.isackdevs.jamask.PrecisionSliderView
                     android:id="@+id/seekBarSize"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="10dp"
-                    android:max="80"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:progress="40" />
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp" />
 
                 <!-- Notification Duration -->
                 <LinearLayout
@@ -472,16 +464,12 @@
 
                 </LinearLayout>
 
-                <SeekBar
+                <com.isackdevs.jamask.PrecisionSliderView
                     android:id="@+id/seekBarDuration"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="12dp"
-                    android:max="18"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
-                    android:progress="5" />
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="12dp" />
 
                 <!-- Banner Glass Theme -->
                 <TextView
