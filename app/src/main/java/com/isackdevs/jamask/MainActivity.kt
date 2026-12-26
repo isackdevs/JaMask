@@ -1,5 +1,6 @@
 package com.isackdevs.jamask
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -31,6 +32,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrefsManager
     private lateinit var overlayManager: BannerOverlayManager
+    private lateinit var callStateMonitor: CallStateMonitor
     private lateinit var adapter: AppListAdapter
 
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
@@ -42,6 +44,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingSoundAppName: String? = null
     private var overlayWarningShownInGesture = false
     private var testBurstCount = 0
+
+    private val phonePermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            updatePermissionStatuses()
+            callStateMonitor.startIfPermitted()
+        }
 
     private val pickSoundLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -114,6 +122,8 @@ class MainActivity : AppCompatActivity() {
 
         prefs = PrefsManager(this)
         overlayManager = BannerOverlayManager.getInstance(this)
+        callStateMonitor = CallStateMonitor.getInstance(this)
+        callStateMonitor.startIfPermitted()
 
         applyWindowInsets()
         setupPermissionsSection()
@@ -170,6 +180,15 @@ class MainActivity : AppCompatActivity() {
             openSettingsSafely(intent)
         }
 
+        binding.btnPhonePermission.setOnClickListener {
+            phonePermissionsLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_PHONE_STATE,
+                    Manifest.permission.ANSWER_PHONE_CALLS
+                )
+            )
+        }
+
         updatePermissionStatuses()
     }
 
@@ -199,6 +218,20 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(
                 this,
                 if (overlayGranted) R.color.granted_text else R.color.missing_text
+            )
+        )
+
+        val phoneGranted = callStateMonitor.hasReadPhoneState() && callStateMonitor.hasAnswerPhoneCalls()
+        binding.tvPhoneStatus.text = getString(
+            if (phoneGranted) R.string.status_granted else R.string.status_missing
+        )
+        binding.tvPhoneStatus.setBackgroundResource(
+            if (phoneGranted) R.drawable.bg_badge_granted else R.drawable.bg_badge_missing
+        )
+        binding.tvPhoneStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (phoneGranted) R.color.granted_text else R.color.missing_text
             )
         )
     }
@@ -353,12 +386,11 @@ class MainActivity : AppCompatActivity() {
                 contentIntent = null,
                 acceptIntent = null,
                 declineIntent = null,
-                onDemoAction = { accepted ->
-                    Toast.makeText(
-                        this,
-                        if (accepted) R.string.toast_call_accepted else R.string.toast_call_declined,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                acceptFallback = {
+                    Toast.makeText(this, R.string.toast_call_accepted, Toast.LENGTH_SHORT).show()
+                },
+                declineFallback = {
+                    Toast.makeText(this, R.string.toast_call_declined, Toast.LENGTH_SHORT).show()
                 }
             )
         }

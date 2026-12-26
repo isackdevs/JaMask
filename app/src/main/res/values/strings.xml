@@ -9,8 +9,11 @@
     <string name="perm_notification_desc">Read incoming alerts to display banners</string>
     <string name="perm_overlay_title">Overlay Permission</string>
     <string name="perm_overlay_desc">Draw floating banners above other apps</string>
+    <string name="perm_phone_title">Phone Call Access</string>
+    <string name="perm_phone_desc">Show &amp; answer SIM calls even if status bar is hidden</string>
     <string name="status_granted">Granted</string>
     <string name="status_missing">Missing</string>
+    <string name="status_optional">Optional</string>
 
     <string name="section_position">Position, Size, Style &amp; Duration</string>
     <string name="position_hint">Drag sliders to move or resize the live preview. Release to save.</string>

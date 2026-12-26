@@ -53,18 +53,21 @@ class BannerOverlayManager private constructor(context: Context) {
         val layoutParams: WindowManager.LayoutParams,
         val isPreview: Boolean,
         val isCall: Boolean,
-        val notificationKey: String?,
-        val sourcePackage: String?,
-        val contentIntent: PendingIntent?,
+        var notificationKey: String?,
+        var sourcePackage: String?,
+        var contentIntent: PendingIntent?,
         var acceptIntent: PendingIntent? = null,
         var declineIntent: PendingIntent? = null,
-        var onDemoAction: ((Boolean) -> Unit)? = null,
+        var acceptFallback: (() -> Unit)? = null,
+        var declineFallback: (() -> Unit)? = null,
         var isDismissing: Boolean = false
     ) {
         var autoDismissRunnable: Runnable? = null
     }
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(appContext)
+
+    fun hasActiveCallBanner(): Boolean = activeBanners.any { it.isCall && !it.isDismissing }
 
     fun showNotificationBanner(
         title: String,
@@ -118,7 +121,8 @@ class BannerOverlayManager private constructor(context: Context) {
                 contentIntent = contentIntent,
                 acceptIntent = null,
                 declineIntent = null,
-                onDemoAction = null
+                acceptFallback = null,
+                declineFallback = null
             ) ?: return@post
 
             // Gently recede any existing banners underneath the new pop-down banner.
@@ -148,7 +152,8 @@ class BannerOverlayManager private constructor(context: Context) {
         contentIntent: PendingIntent?,
         acceptIntent: PendingIntent?,
         declineIntent: PendingIntent?,
-        onDemoAction: ((accepted: Boolean) -> Unit)? = null
+        acceptFallback: (() -> Unit)? = null,
+        declineFallback: (() -> Unit)? = null
     ) {
         mainHandler.post {
             if (!canDrawOverlays()) return@post
@@ -160,29 +165,50 @@ class BannerOverlayManager private constructor(context: Context) {
             currentScalePercent = clampedScale
             currentThemeMode = themeMode
 
-            // Avoid stacking duplicate banners when the same ringing call notification updates.
-            if (!notificationKey.isNullOrBlank()) {
-                val existingCall = activeBanners.lastOrNull {
-                    it.isCall && !it.isDismissing && it.notificationKey == notificationKey
-                }
-                if (existingCall != null && existingCall.binding.root.isAttachedToWindow) {
-                    existingCall.acceptIntent = acceptIntent
-                    existingCall.declineIntent = declineIntent
-                    existingCall.onDemoAction = onDemoAction
-                    bindContent(
-                        existingCall.binding,
-                        title = title,
-                        message = message,
-                        timeLabel = "",
-                        icon = icon,
-                        appBadgeIcon = appBadgeIcon,
-                        showCallActions = true
+            // Avoid stacking duplicate banners when:
+            // 1. The same ringing call notification updates, OR
+            // 2. A Phone notification enriches an already-visible SIM fallback call banner.
+            val existingCall = activeBanners.lastOrNull {
+                it.isCall && !it.isDismissing && (
+                    (!notificationKey.isNullOrBlank() && it.notificationKey == notificationKey) ||
+                        it.notificationKey == CallStateMonitor.SIM_CALL_KEY
                     )
-                    applyTheme(existingCall.binding, themeMode)
-                    applyScale(existingCall.binding, clampedScale)
-                    applyClampedPosition(existingCall, x, y)
-                    return@post
+            }
+            if (existingCall != null && existingCall.binding.root.isAttachedToWindow) {
+                if (!notificationKey.isNullOrBlank()) {
+                    existingCall.notificationKey = notificationKey
                 }
+                if (!sourcePackage.isNullOrBlank()) {
+                    existingCall.sourcePackage = sourcePackage
+                }
+                if (contentIntent != null) {
+                    existingCall.contentIntent = contentIntent
+                }
+                if (acceptIntent != null) {
+                    existingCall.acceptIntent = acceptIntent
+                }
+                if (declineIntent != null) {
+                    existingCall.declineIntent = declineIntent
+                }
+                if (acceptFallback != null) {
+                    existingCall.acceptFallback = acceptFallback
+                }
+                if (declineFallback != null) {
+                    existingCall.declineFallback = declineFallback
+                }
+                bindContent(
+                    existingCall.binding,
+                    title = title,
+                    message = message,
+                    timeLabel = "",
+                    icon = icon,
+                    appBadgeIcon = appBadgeIcon,
+                    showCallActions = true
+                )
+                applyTheme(existingCall.binding, themeMode)
+                applyScale(existingCall.binding, clampedScale)
+                applyClampedPosition(existingCall, x, y)
+                return@post
             }
 
             // Clear previews before presenting incoming call banner.
@@ -212,7 +238,8 @@ class BannerOverlayManager private constructor(context: Context) {
                 contentIntent = contentIntent,
                 acceptIntent = acceptIntent,
                 declineIntent = declineIntent,
-                onDemoAction = onDemoAction
+                acceptFallback = acceptFallback,
+                declineFallback = declineFallback
             ) ?: return@post
 
             updateStackTransforms(excludeEntry = entry)
@@ -229,6 +256,16 @@ class BannerOverlayManager private constructor(context: Context) {
         mainHandler.post {
             activeBanners
                 .filter { it.isCall && it.notificationKey == notificationKey }
+                .toList()
+                .forEach { dismissEntry(it, animate = true) }
+        }
+    }
+
+    fun dismissCallsFromPackage(packageName: String?) {
+        if (packageName.isNullOrBlank()) return
+        mainHandler.post {
+            activeBanners
+                .filter { it.isCall && it.sourcePackage == packageName }
                 .toList()
                 .forEach { dismissEntry(it, animate = true) }
         }
@@ -287,7 +324,8 @@ class BannerOverlayManager private constructor(context: Context) {
                 contentIntent = null,
                 acceptIntent = null,
                 declineIntent = null,
-                onDemoAction = null
+                acceptFallback = null,
+                declineFallback = null
             )
         }
     }
@@ -359,7 +397,8 @@ class BannerOverlayManager private constructor(context: Context) {
         contentIntent: PendingIntent?,
         acceptIntent: PendingIntent?,
         declineIntent: PendingIntent?,
-        onDemoAction: ((Boolean) -> Unit)?
+        acceptFallback: (() -> Unit)?,
+        declineFallback: (() -> Unit)?
     ): BannerEntry? {
         val themedContext = ContextThemeWrapper(appContext, R.style.Theme_JaMask)
         val inflater = LayoutInflater.from(themedContext)
@@ -405,7 +444,8 @@ class BannerOverlayManager private constructor(context: Context) {
             contentIntent = contentIntent,
             acceptIntent = acceptIntent,
             declineIntent = declineIntent,
-            onDemoAction = onDemoAction
+            acceptFallback = acceptFallback,
+            declineFallback = declineFallback
         )
 
         setupTouchHandling(entry)
@@ -606,20 +646,38 @@ class BannerOverlayManager private constructor(context: Context) {
     private fun setupCallActionButtons(entry: BannerEntry) {
         entry.binding.btnCallAccept.setOnClickListener {
             val intent = entry.acceptIntent
-            if (intent != null) {
-                sendPendingIntentWithBal(intent, entry.sourcePackage)
-            } else {
-                entry.onDemoAction?.invoke(true)
+            val fallback = entry.acceptFallback
+            val contentIntent = entry.contentIntent
+            val pkg = entry.sourcePackage
+            when {
+                intent != null -> sendPendingIntentWithBal(intent, pkg)
+                fallback != null -> fallback.invoke()
+                contentIntent != null -> sendPendingIntentWithBal(contentIntent, pkg)
+                !pkg.isNullOrBlank() -> {
+                    val launch = appContext.packageManager.getLaunchIntentForPackage(pkg)
+                    if (launch != null) {
+                        launch.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                        try {
+                            appContext.startActivity(launch)
+                        } catch (_: Exception) {
+                            // Ignored
+                        }
+                    }
+                }
             }
             dismissEntry(entry, animate = true)
         }
 
         entry.binding.btnCallDecline.setOnClickListener {
             val intent = entry.declineIntent
-            if (intent != null) {
-                sendPendingIntentWithBal(intent, null)
-            } else {
-                entry.onDemoAction?.invoke(false)
+            val fallback = entry.declineFallback
+            when {
+                intent != null -> sendPendingIntentWithBal(intent, null)
+                fallback != null -> fallback.invoke()
             }
             dismissEntry(entry, animate = true)
         }
