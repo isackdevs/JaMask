@@ -2,12 +2,14 @@ package com.isackdevs.jamask
 
 import android.app.Notification
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.app.NotificationCompat
 
 class BannerNotificationListener : NotificationListenerService() {
 
@@ -36,7 +38,7 @@ class BannerNotificationListener : NotificationListenerService() {
         if ((flags and Notification.FLAG_FOREGROUND_SERVICE) != 0) return
         if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-        // Check per-app toggle state.
+        // Check per-app toggle (falls back to Apply to All setting when no override exists).
         if (!prefs.isAppEnabled(pkg)) return
 
         val extras = notification.extras
@@ -48,29 +50,65 @@ class BannerNotificationListener : NotificationListenerService() {
 
         val title = if (!rawTitle.isNullOrEmpty()) rawTitle else appLabel
         val message = if (!rawText.isNullOrEmpty()) rawText else appLabel
-        val icon = resolveAppIcon(pkg)
 
-        val defaultX = dp(16)
+        val appIcon = resolveAppIcon(pkg)
+        val senderAvatar = resolveSenderAvatar(notification)
+        val mainIcon = senderAvatar ?: appIcon
+        val badgeIcon = if (senderAvatar != null) appIcon else null
+
+        val defaultX = dp(10)
         val defaultY = dp(48)
         val x = prefs.getBannerX(defaultX)
         val y = prefs.getBannerY(defaultY)
+        val scalePercent = prefs.getBannerScale()
 
-        // Show custom floating banner overlay.
+        // Show iOS-style frosted glass banner overlay.
         overlayManager.showNotificationBanner(
             title = title,
             message = message,
-            icon = icon,
+            icon = mainIcon,
+            appBadgeIcon = badgeIcon,
+            timeLabel = getString(R.string.preview_time),
             x = x,
             y = y,
+            scalePercent = scalePercent,
             sourcePackage = pkg,
             contentIntent = notification.contentIntent
         )
 
-        // Play custom sound immediately if configured for this app.
-        val soundUriString = prefs.getAppSoundUri(pkg)
+        // Play custom sound immediately if configured (per-app or global Apply to All).
+        val soundUriString = prefs.getEffectiveSoundUri(pkg)
         if (!soundUriString.isNullOrBlank()) {
             playCustomSound(soundUriString)
         }
+    }
+
+    private fun resolveSenderAvatar(notification: Notification): Drawable? {
+        // 1. Try MessagingStyle latest sender icon (WhatsApp, Messages, Telegram, Discord, etc.)
+        try {
+            val messagingStyle = NotificationCompat.MessagingStyle
+                .extractMessagingStyleFromNotification(notification)
+            val senderIcon = messagingStyle?.messages?.lastOrNull()?.person?.icon
+            if (senderIcon != null) {
+                senderIcon.toIcon(applicationContext).loadDrawable(applicationContext)?.let {
+                    return it
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to large icon
+        }
+
+        // 2. Try standard large icon (profile photo / sender thumbnail)
+        try {
+            val largeIcon = notification.getLargeIcon()
+            if (largeIcon != null) {
+                return largeIcon.loadDrawable(applicationContext)
+            }
+        } catch (_: Exception) {
+            // Ignore and fall back to app icon
+        }
+
+        return null
     }
 
     private fun playCustomSound(uriString: String) {
@@ -160,7 +198,7 @@ class BannerNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun resolveAppIcon(pkg: String) = try {
+    private fun resolveAppIcon(pkg: String): Drawable? = try {
         packageManager.getApplicationIcon(pkg)
     } catch (_: PackageManager.NameNotFoundException) {
         null

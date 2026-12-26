@@ -12,15 +12,32 @@
     <string name="status_granted">Granted</string>
     <string name="status_missing">Missing</string>
 
-    <string name="section_position">Live Banner Position</string>
-    <string name="position_hint">Drag sliders to move the live preview. Release to save.</string>
+    <string name="section_position">Live Banner Position &amp; Size</string>
+    <string name="position_hint">Drag sliders to move or resize the live preview. Release to save.</string>
     <string name="label_horizontal_x">Horizontal (X)</string>
     <string name="label_vertical_y">Vertical (Y)</string>
+    <string name="label_size_scale">Banner Size</string>
     <string name="coords_format">%1$d px</string>
+    <string name="scale_format">%1$d%%</string>
     <string name="btn_test_banner">Test</string>
     <string name="toast_overlay_required">Grant Overlay Permission first to preview the banner.</string>
     <string name="preview_title">JaMask Preview</string>
-    <string name="preview_message">Release slider to save position</string>
+    <string name="preview_time">now</string>
+    <string name="preview_message">Release slider to save position &amp; size</string>
+    <string name="test_title">Ankur</string>
+    <string name="test_message">The office meeting is today. Will you be there?</string>
+
+    <string name="section_global">Apply to Every App</string>
+    <string name="global_hint">Pick one custom notification sound and apply your banner to all apps at once.</string>
+    <string name="global_no_sound">No global sound selected</string>
+    <string name="btn_pick_global_sound">Pick Sound</string>
+    <string name="btn_apply_all">Apply to All</string>
+    <string name="btn_disable_all">All Off</string>
+    <string name="global_sound_saved">Global sound ready: %1$s</string>
+    <string name="global_applied_with_sound">Applied banner &amp; \"%1$s\" to %2$d apps</string>
+    <string name="global_applied_no_sound">Enabled custom banner for %1$d apps</string>
+    <string name="global_disabled_all">Disabled custom banners for all apps</string>
+    <string name="global_sound_cleared">Cleared global sound</string>
 
     <string name="section_apps">Apps &amp; Custom Sounds</string>
     <string name="search_apps_hint">Search apps…</string>

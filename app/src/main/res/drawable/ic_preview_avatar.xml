@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Sky background -->
+    <path
+        android:fillColor="#DCEEF8"
+        android:pathData="M0,0h48v48h-48z" />
+    <!-- Upper sky tint -->
+    <path
+        android:fillColor="#B2D4EC"
+        android:pathData="M0,0h48v24h-48z" />
+    <!-- Distant water -->
+    <path
+        android:fillColor="#2C5E8C"
+        android:pathData="M0,33h48v15h-48z" />
+    <!-- Water highlight -->
+    <path
+        android:fillColor="#4E83B0"
+        android:pathData="M0,33h48v4h-48z" />
+    <!-- Mountain body -->
+    <path
+        android:fillColor="#2A4A6E"
+        android:pathData="M6,34 L22,13 L26,13 L42,34 Z" />
+    <!-- Snow cap -->
+    <path
+        android:fillColor="#F4F9FC"
+        android:pathData="M18.5,18 L22,13 L26,13 L29.5,18 L26.5,17 L24,19.5 L21.5,17 Z" />
+</vector>

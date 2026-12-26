@@ -49,14 +49,7 @@ class MainActivity : AppCompatActivity() {
 
             if (uri == null) return@registerForActivityResult
 
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Some providers may not grant persistable permissions; still try storing URI.
-            }
+            persistReadPermission(uri)
 
             val displayName = resolveDisplayName(uri)
             if (displayName.isNullOrBlank()) {
@@ -71,6 +64,27 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(
                 this,
                 getString(R.string.sound_saved, displayName),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+    private val pickGlobalSoundLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+
+            persistReadPermission(uri)
+
+            val displayName = resolveDisplayName(uri)
+            if (displayName.isNullOrBlank()) {
+                Toast.makeText(this, R.string.sound_pick_error, Toast.LENGTH_SHORT).show()
+                return@registerForActivityResult
+            }
+
+            prefs.setGlobalSound(uri.toString(), displayName)
+            updateGlobalSoundUI()
+            Toast.makeText(
+                this,
+                getString(R.string.global_sound_saved, displayName),
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -92,7 +106,8 @@ class MainActivity : AppCompatActivity() {
 
         applyWindowInsets()
         setupPermissionsSection()
-        setupPositionSliders()
+        setupPositionAndSizeSliders()
+        setupGlobalApplyCard()
         setupAppList()
         loadInstalledApps()
     }
@@ -182,31 +197,38 @@ class MainActivity : AppCompatActivity() {
         return enabledPackages.contains(packageName)
     }
 
-    private fun setupPositionSliders() {
+    private fun currentScalePercent(): Int =
+        binding.seekBarSize.progress + PrefsManager.MIN_BANNER_SCALE
+
+    private fun setupPositionAndSizeSliders() {
         val metrics = resources.displayMetrics
         val maxWidth = maxOf(0, metrics.widthPixels)
         val maxHeight = maxOf(0, metrics.heightPixels)
 
         binding.seekBarX.max = maxWidth
         binding.seekBarY.max = maxHeight
+        binding.seekBarSize.max = PrefsManager.MAX_BANNER_SCALE - PrefsManager.MIN_BANNER_SCALE
 
-        val initialX = prefs.getBannerX(dp(16)).coerceIn(0, maxWidth)
+        val initialX = prefs.getBannerX(dp(10)).coerceIn(0, maxWidth)
         val initialY = prefs.getBannerY(dp(48)).coerceIn(0, maxHeight)
+        val initialScale = prefs.getBannerScale()
 
         binding.seekBarX.progress = initialX
         binding.seekBarY.progress = initialY
-        updateCoordinateLabels(initialX, initialY)
+        binding.seekBarSize.progress = initialScale - PrefsManager.MIN_BANNER_SCALE
+        updateSliderLabels(initialX, initialY, initialScale)
 
         val listener = object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val x = binding.seekBarX.progress
                 val y = binding.seekBarY.progress
-                updateCoordinateLabels(x, y)
+                val scale = currentScalePercent()
+                updateSliderLabels(x, y, scale)
 
                 if (!fromUser) return
 
                 if (overlayManager.canDrawOverlays()) {
-                    overlayManager.updatePreviewPosition(x, y)
+                    overlayManager.updatePreview(x, y, scale)
                 }
             }
 
@@ -216,7 +238,8 @@ class MainActivity : AppCompatActivity() {
                 if (overlayManager.canDrawOverlays()) {
                     overlayManager.showPreviewBanner(
                         binding.seekBarX.progress,
-                        binding.seekBarY.progress
+                        binding.seekBarY.progress,
+                        currentScalePercent()
                     )
                 } else if (!overlayWarningShownInGesture) {
                     overlayWarningShownInGesture = true
@@ -232,7 +255,9 @@ class MainActivity : AppCompatActivity() {
                 seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
                 val x = binding.seekBarX.progress
                 val y = binding.seekBarY.progress
+                val scale = currentScalePercent()
                 prefs.saveBannerPosition(x, y)
+                prefs.saveBannerScale(scale)
                 if (overlayManager.canDrawOverlays()) {
                     overlayManager.scheduleHidePreview(PREVIEW_HIDE_DELAY_MS)
                 }
@@ -241,6 +266,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.seekBarX.setOnSeekBarChangeListener(listener)
         binding.seekBarY.setOnSeekBarChangeListener(listener)
+        binding.seekBarSize.setOnSeekBarChangeListener(listener)
 
         binding.btnTestBanner.setOnClickListener {
             if (!overlayManager.canDrawOverlays()) {
@@ -249,21 +275,86 @@ class MainActivity : AppCompatActivity() {
             }
             val x = binding.seekBarX.progress
             val y = binding.seekBarY.progress
+            val scale = currentScalePercent()
             overlayManager.showNotificationBanner(
-                title = getString(R.string.app_name),
-                message = "Sample banner at X=$x, Y=$y — swipe up to dismiss",
-                icon = ContextCompat.getDrawable(this, R.mipmap.ic_launcher_round),
+                title = getString(R.string.test_title),
+                message = getString(R.string.test_message),
+                icon = ContextCompat.getDrawable(this, R.drawable.ic_preview_avatar),
+                appBadgeIcon = ContextCompat.getDrawable(this, R.mipmap.ic_launcher_round),
+                timeLabel = getString(R.string.preview_time),
                 x = x,
                 y = y,
+                scalePercent = scale,
                 sourcePackage = null,
                 contentIntent = null
             )
         }
     }
 
-    private fun updateCoordinateLabels(x: Int, y: Int) {
+    private fun updateSliderLabels(x: Int, y: Int, scalePercent: Int) {
         binding.tvValueX.text = getString(R.string.coords_format, x)
         binding.tvValueY.text = getString(R.string.coords_format, y)
+        binding.tvValueSize.text = getString(R.string.scale_format, scalePercent)
+    }
+
+    private fun setupGlobalApplyCard() {
+        updateGlobalSoundUI()
+
+        binding.btnPickGlobalSound.setOnClickListener {
+            try {
+                pickGlobalSoundLauncher.launch(arrayOf("audio/*", "application/ogg"))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, R.string.sound_pick_error, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.btnClearGlobalSound.setOnClickListener {
+            prefs.clearGlobalSound()
+            updateGlobalSoundUI()
+            Toast.makeText(this, R.string.global_sound_cleared, Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnApplyAll.setOnClickListener {
+            val globalUri = prefs.getGlobalSoundUri()
+            val globalName = prefs.getGlobalSoundName()
+            val packages = allApps.map { it.packageName }
+
+            prefs.applyGlobalToAll(packages, globalUri, globalName)
+            allApps = allApps.map { info ->
+                info.copy(
+                    isEnabled = true,
+                    soundUri = globalUri ?: info.soundUri,
+                    soundName = globalName ?: info.soundName
+                )
+            }
+            applyFilter()
+
+            val msg = if (!globalName.isNullOrBlank()) {
+                getString(R.string.global_applied_with_sound, globalName, packages.size)
+            } else {
+                getString(R.string.global_applied_no_sound, packages.size)
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnDisableAll.setOnClickListener {
+            val packages = allApps.map { it.packageName }
+            prefs.disableAllApps(packages)
+            allApps = allApps.map { info -> info.copy(isEnabled = false) }
+            applyFilter()
+            Toast.makeText(this, R.string.global_disabled_all, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateGlobalSoundUI() {
+        val name = prefs.getGlobalSoundName()
+        if (!name.isNullOrBlank()) {
+            binding.tvGlobalSoundName.text = name
+            binding.btnClearGlobalSound.visibility = View.VISIBLE
+        } else {
+            binding.tvGlobalSoundName.text = getString(R.string.global_no_sound)
+            binding.btnClearGlobalSound.visibility = View.GONE
+        }
     }
 
     private fun setupAppList() {
@@ -342,8 +433,8 @@ class MainActivity : AppCompatActivity() {
                         appName = label,
                         icon = icon,
                         isEnabled = prefs.isAppEnabled(pkg),
-                        soundUri = prefs.getAppSoundUri(pkg),
-                        soundName = prefs.getAppSoundName(pkg)
+                        soundUri = prefs.getEffectiveSoundUri(pkg),
+                        soundName = prefs.getEffectiveSoundName(pkg)
                     )
                 )
             }
@@ -383,6 +474,17 @@ class MainActivity : AppCompatActivity() {
             } else {
                 View.GONE
             }
+    }
+
+    private fun persistReadPermission(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // Some providers may not grant persistable permissions; still try storing URI.
+        }
     }
 
     private fun resolveDisplayName(uri: Uri): String? {

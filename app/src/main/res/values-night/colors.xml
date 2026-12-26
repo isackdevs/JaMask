@@ -17,10 +17,11 @@
     <color name="missing_text">#FF8A80</color>
     <color name="missing_bg">#3A1B1C</color>
 
-    <color name="banner_bg">#F0161923</color>
-    <color name="banner_stroke">#40FFFFFF</color>
-    <color name="banner_title">#FFFFFF</color>
-    <color name="banner_message">#D5DAE6</color>
+    <color name="banner_bg">#DDF0F5F4</color>
+    <color name="banner_stroke">#99FFFFFF</color>
+    <color name="banner_title">#111418</color>
+    <color name="banner_time">#5E6970</color>
+    <color name="banner_message">#1E2429</color>
 
     <color name="ic_launcher_bg">#5B6CFF</color>
 </resources>

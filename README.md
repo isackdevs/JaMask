@@ -6,16 +6,18 @@ A lightweight Android app (Kotlin, XML Views, ViewBinding, no heavy dependencies
 
 - **Floating Banner Overlay (`BannerOverlayManager.kt`)**
   - Uses `WindowManager` with `TYPE_APPLICATION_OVERLAY` and `Gravity.TOP or Gravity.START`.
-  - Clean rounded-pill banner (`banner_overlay.xml`) with app icon, bold title, and single-line message.
-  - Slide-in / fade-out animations, auto-dismiss after 3.5 seconds, tap to open source app, swipe-up to dismiss.
-  - Real-time preview dragging via `showPreviewBanner(x, y)` and `updatePreviewPosition(x, y)` using `updateViewLayout()`.
+  - iOS-style frosted glass banner (`banner_overlay.xml`) with circular avatar, overlapping mini app icon badge, bold title, `"now"` timestamp, and 2-line message.
+  - Slide-in / fade-out animations, auto-dismiss after 3.5 seconds, swipe-up to dismiss, and Android 14/15-safe `PendingIntent` redirect (`MODE_BACKGROUND_ACTIVITY_START_ALLOWED`) to open the exact source app destination.
+  - Real-time preview positioning and resizing via `showPreviewBanner(x, y, scalePercent)` and `updatePreview(x, y, scalePercent)` using `updateViewLayout()`.
 - **Notification Listener & Custom Sound (`BannerNotificationListener.kt`)**
   - Extends `NotificationListenerService` and ignores ongoing, foreground-service, and group-summary notifications.
-  - Reads saved coordinates, per-app enabled states, and custom audio URIs from `SharedPreferences`.
+  - Extracts sender profile avatars from `MessagingStyle` / `largeIcon` and pairs them with the source app's mini badge.
+  - Reads saved coordinates, banner scale, per-app / global enabled states, and custom audio URIs from `SharedPreferences`.
   - Plays custom audio immediately with `MediaPlayer` (`AudioAttributes.USAGE_NOTIFICATION`) and releases cleanly on completion/error.
 - **Main Settings Screen (`MainActivity.kt` & `activity_main.xml`)**
   - Live `Granted` / `Missing` status buttons for Notification Access and Overlay Permission (refreshed in `onResume()`).
-  - Horizontal (X) and Vertical (Y) `SeekBar` sliders bounded to `resources.displayMetrics` with live preview movement, saving on release and hiding after 1.5 seconds.
+  - Horizontal (X), Vertical (Y), and **Banner Size (60%–140%)** `SeekBar` sliders with live preview movement/resizing, saving on release and hiding after 1.5 seconds.
+  - **Apply to Every App** card to pick one global custom sound and enable/apply it to every app at once (or turn all off).
   - Searchable `RecyclerView` of installed user apps with enable/disable switches and a **Sound** picker (`ActivityResultContracts.OpenDocument` + `takePersistableUriPermission`) displaying the chosen filename (with a clear button).
 
 ## Tech Stack

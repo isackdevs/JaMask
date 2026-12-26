@@ -80,23 +80,23 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APKs to GitHub Release (v1.0.0)
+      - name: Publish APKs to GitHub Release (v1.1.0)
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 \
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            gh release upload v1.1.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --clobber
           else
-            gh release create v1.0.0 \
+            gh release create v1.1.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --target "${{ github.sha }}" \
-              --title "JaMask v1.0.0" \
-              --notes "Compiled Android APKs (minSdk 26, targetSdk 35) built via GitHub Actions. Both app-debug.apk and signed app-release.apk are attached and verified with apksigner." \
+              --title "JaMask v1.1.0" \
+              --notes "iOS-style frosted glass banner with circular avatar + app badge, timestamp, 2-line text, Banner Size slider (60%-140%), Apply to Every App custom sound/banner card, and Android 14/15 PendingIntent deep-link redirect fix." \
               --prerelease
           fi
