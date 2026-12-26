@@ -66,7 +66,7 @@ class BannerNotificationListener : NotificationListenerService() {
         if (!prefs.isAppEnabled(pkg)) return
 
         // --- 1. Call Detection (runs BEFORE ongoing/foreground filters!) ---
-        val isMissedCall = notification.category == Notification.CATEGORY_MISSED_CALL
+        val isMissedCall = notification.category == NotificationCompat.CATEGORY_MISSED_CALL
         val isCallCategory = notification.category == Notification.CATEGORY_CALL
         val hasFullScreenIntent = notification.fullScreenIntent != null
         val isOngoing = sbn.isOngoing ||
