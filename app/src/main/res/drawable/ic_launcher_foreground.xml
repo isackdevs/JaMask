@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Floating pill banner -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26,41h56c7.18,0 13,5.82 13,13s-5.82,13 -13,13H26c-7.18,0 -13,-5.82 -13,-13s5.82,-13 13,-13z" />
+    <!-- App icon circle inside pill -->
+    <path
+        android:fillColor="#5B6CFF"
+        android:pathData="M27,47a7,7 0,1 0,0 14a7,7 0,1 0,0 -14z" />
+    <!-- Title bar inside pill -->
+    <path
+        android:fillColor="#1A2033"
+        android:pathData="M40,48h26a2,2 0,0 1,0 4H40a2,2 0,0 1,0 -4z" />
+    <!-- Message bar inside pill -->
+    <path
+        android:fillColor="#9AA3B8"
+        android:pathData="M40,56h36a2,2 0,0 1,0 4H40a2,2 0,0 1,0 -4z" />
+</vector>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JaMask</string>
+    <string name="app_subtitle">Floating notification banner &amp; per-app sounds</string>
+    <string name="listener_service_label">JaMask Notification Banner</string>
+
+    <string name="section_permissions">Permissions</string>
+    <string name="perm_notification_title">Notification Access</string>
+    <string name="perm_notification_desc">Read incoming alerts to display banners</string>
+    <string name="perm_overlay_title">Overlay Permission</string>
+    <string name="perm_overlay_desc">Draw floating banners above other apps</string>
+    <string name="status_granted">Granted</string>
+    <string name="status_missing">Missing</string>
+
+    <string name="section_position">Live Banner Position</string>
+    <string name="position_hint">Drag sliders to move the live preview. Release to save.</string>
+    <string name="label_horizontal_x">Horizontal (X)</string>
+    <string name="label_vertical_y">Vertical (Y)</string>
+    <string name="coords_format">%1$d px</string>
+    <string name="btn_test_banner">Test</string>
+    <string name="toast_overlay_required">Grant Overlay Permission first to preview the banner.</string>
+    <string name="preview_title">JaMask Preview</string>
+    <string name="preview_message">Release slider to save position</string>
+
+    <string name="section_apps">Apps &amp; Custom Sounds</string>
+    <string name="search_apps_hint">Search apps…</string>
+    <string name="btn_sound">Sound</string>
+    <string name="default_sound">Default sound</string>
+    <string name="clear_sound_desc">Clear custom sound</string>
+    <string name="toggle_app_desc">Toggle banner for %1$s</string>
+    <string name="empty_apps">No matching apps found</string>
+    <string name="sound_saved">Saved sound: %1$s</string>
+    <string name="sound_pick_error">Unable to access selected audio file.</string>
+    <string name="sound_cleared">Cleared custom sound for %1$s</string>
+    <string name="apps_count">%1$d apps</string>
+</resources>

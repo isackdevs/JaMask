@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#7B89FF</color>
+    <color name="primary_variant">#5B6CFF</color>
+    <color name="on_primary">#0E1222</color>
+    <color name="surface_bg">#0F121A</color>
+    <color name="card_bg">#181C27</color>
+    <color name="card_stroke">#272D3D</color>
+    <color name="text_primary">#F2F4F8</color>
+    <color name="text_secondary">#A6AFC2</color>
+    <color name="text_muted">#747E96</color>
+    <color name="divider">#232838</color>
+    <color name="input_bg">#202636</color>
+
+    <color name="granted_text">#5CE0A8</color>
+    <color name="granted_bg">#133326</color>
+    <color name="missing_text">#FF8A80</color>
+    <color name="missing_bg">#3A1B1C</color>
+
+    <color name="banner_bg">#F0161923</color>
+    <color name="banner_stroke">#40FFFFFF</color>
+    <color name="banner_title">#FFFFFF</color>
+    <color name="banner_message">#D5DAE6</color>
+
+    <color name="ic_launcher_bg">#5B6CFF</color>
+</resources>
