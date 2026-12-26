@@ -2,6 +2,10 @@ package com.isackdevs.jamask
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -9,12 +13,16 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -142,6 +150,15 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionStatuses()
+        if (isNotificationAccessGranted()) {
+            try {
+                NotificationListenerService.requestRebind(
+                    ComponentName(this, BannerNotificationListener::class.java)
+                )
+            } catch (_: Exception) {
+                // Ignore if system refuses immediate rebind
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -189,7 +206,38 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        binding.btnDebugLog.setOnClickListener {
+            showDebugLogDialog()
+        }
+
         updatePermissionStatuses()
+    }
+
+    private fun showDebugLogDialog() {
+        val logText = NotifDebugLog.getFormattedLog()
+        val tv = TextView(this).apply {
+            text = logText
+            textSize = 11.5f
+            setTextIsSelectable(true)
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(tv)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.debug_log_title)
+            .setView(scroll)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNeutralButton(R.string.debug_log_copy) { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("JaMask Debug Log", logText))
+                Toast.makeText(this, R.string.debug_log_copied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.debug_log_clear) { _, _ ->
+                NotifDebugLog.clear()
+            }
+            .show()
     }
 
     private fun updatePermissionStatuses() {

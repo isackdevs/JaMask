@@ -31,9 +31,11 @@ class BannerNotificationListener : NotificationListenerService() {
     private data class CallActionPair(
         val acceptIntent: PendingIntent?,
         val declineIntent: PendingIntent?,
+        val declineWasExplicitHangup: Boolean,
+        val declineWasIncomingReject: Boolean,
         val callerName: String?,
         val callerAvatar: Drawable?,
-        val totalActions: Int
+        val actionLabels: List<String>
     )
 
     override fun onCreate() {
@@ -48,6 +50,7 @@ class BannerNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         callStateMonitor.startIfPermitted()
+        NotifDebugLog.log(packageName, "LISTENER_CONNECTED", "NotificationListenerService bound & ready")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -59,19 +62,25 @@ class BannerNotificationListener : NotificationListenerService() {
         val flags = notification.flags
         val extras = notification.extras
 
-        // Ignore duplicate group summary notifications.
-        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        val category = notification.category ?: "none"
+        val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            notification.channelId.orEmpty()
+        } else {
+            ""
+        }
+        val rawTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+        val rawText = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+            ?: extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+            ?: extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
+            ?: notification.tickerText?.toString()?.trim()
 
-        // Check per-app toggle (enabled automatically for all apps unless user opted out).
-        if (!prefs.isAppEnabled(pkg)) return
-
-        // --- 1. Call Detection (runs BEFORE ongoing/foreground filters!) ---
-        val isMissedCall = notification.category == NotificationCompat.CATEGORY_MISSED_CALL
-        val isCallCategory = notification.category == Notification.CATEGORY_CALL
+        val isMissedCall = category == NotificationCompat.CATEGORY_MISSED_CALL
+        val isCallCategory = category == Notification.CATEGORY_CALL
         val hasFullScreenIntent = notification.fullScreenIntent != null
         val isOngoing = sbn.isOngoing ||
             (flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
             (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+        val showChronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true
 
         val callType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             extras?.getInt(Notification.EXTRA_CALL_TYPE, -1) ?: -1
@@ -79,29 +88,83 @@ class BannerNotificationListener : NotificationListenerService() {
             -1
         }
 
-        // If a ringing call transitioned to ongoing/active or screening, dismiss the ringing banner.
+        // Ignore duplicate group summary notifications.
+        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
+            return
+        }
+
+        val combinedTextLower = listOfNotNull(
+            rawText,
+            extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+            extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            notification.tickerText?.toString()
+        ).joinToString(" ").lowercase(Locale.ROOT)
+
+        val channelLower = channelId.lowercase(Locale.ROOT)
+        val channelLooksLikeCall = channelLower.contains("call") ||
+            channelLower.contains("voip") ||
+            channelLower.contains("ring")
+
+        val textLooksLikeIncomingCall = INCOMING_TEXT_KEYWORDS.any { combinedTextLower.contains(it) }
+
+        val appEnabled = prefs.isAppEnabled(pkg)
+        if (!appEnabled) {
+            NotifDebugLog.log(
+                pkg,
+                "SKIP_DISABLED",
+                "cat=$category ch=$channelId ong=$isOngoing title=${rawTitle.orEmpty()}"
+            )
+            return
+        }
+
+        // --- 1. Call Detection (runs BEFORE ongoing/foreground filters!) ---
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             (callType == Notification.CallStyle.CALL_TYPE_ONGOING ||
                 callType == Notification.CallStyle.CALL_TYPE_SCREENING)
         ) {
+            NotifDebugLog.log(
+                pkg,
+                "DISMISS_CALL_ONGOING",
+                "cat=$category callType=$callType ch=$channelId title=${rawTitle.orEmpty()}"
+            )
             overlayManager.dismissCallByNotificationKey(sbn.key)
             return
         }
 
-        val callActions = if (!isMissedCall) extractCallActions(notification, extras, isCallCategory) else null
+        val callActions = if (!isMissedCall) {
+            extractCallActions(
+                notification = notification,
+                extras = extras,
+                looksLikeCall = isCallCategory || channelLooksLikeCall || textLooksLikeIncomingCall || callType != -1
+            )
+        } else {
+            null
+        }
+
         val hasAnyCallAction = callActions != null &&
             (callActions.acceptIntent != null || callActions.declineIntent != null)
         val hasBothCallActions = callActions != null &&
             callActions.acceptIntent != null && callActions.declineIntent != null
 
-        // Ongoing call notification with only a hang-up/end button = active call timer (do not re-pop).
+        // Active ongoing call timer (already answered): chronometer running, or single hang-up button
+        // WITHOUT fullScreenIntent / incoming text / reject keyword.
         val isActiveOngoingCallOnly = !isMissedCall &&
-            (isCallCategory || callType != -1) &&
+            (isCallCategory || callType != -1 || channelLooksLikeCall) &&
             isOngoing &&
-            callActions?.acceptIntent == null &&
-            callActions?.declineIntent != null
+            (showChronometer || (
+                callActions?.acceptIntent == null &&
+                    callActions?.declineWasExplicitHangup == true &&
+                    callActions.declineWasIncomingReject.not() &&
+                    !hasFullScreenIntent &&
+                    !textLooksLikeIncomingCall
+                ))
 
         if (isActiveOngoingCallOnly) {
+            NotifDebugLog.log(
+                pkg,
+                "SKIP_ACTIVE_CALL",
+                "cat=$category ch=$channelId chrono=$showChronometer fs=$hasFullScreenIntent acts=${callActions?.actionLabels}"
+            )
             overlayManager.dismissCallByNotificationKey(sbn.key)
             return
         }
@@ -109,19 +172,21 @@ class BannerNotificationListener : NotificationListenerService() {
         val isIncomingCall = !isMissedCall && when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 callType == Notification.CallStyle.CALL_TYPE_INCOMING -> true
-            isCallCategory && (isOngoing || hasFullScreenIntent || hasAnyCallAction) -> true
+            isCallCategory && (isOngoing || hasFullScreenIntent || hasAnyCallAction || textLooksLikeIncomingCall) -> true
             hasBothCallActions -> true
-            isOngoing && hasFullScreenIntent && hasAnyCallAction -> true
+            textLooksLikeIncomingCall && (isOngoing || hasFullScreenIntent || hasAnyCallAction || channelLooksLikeCall) -> true
+            channelLooksLikeCall && isOngoing && (hasFullScreenIntent || hasAnyCallAction) -> true
             else -> false
         }
 
-        // Identify anything call-related so we NEVER play a double ringtone / custom sound over a call!
+        // Prevent double ringtones on ANY call-related alert or while the device is ringing.
         val isCallRelated = !isMissedCall && (
             isIncomingCall ||
                 isCallCategory ||
                 callType != -1 ||
                 hasFullScreenIntent ||
                 hasAnyCallAction ||
+                textLooksLikeIncomingCall ||
                 isCallAudioActive()
             )
 
@@ -138,10 +203,6 @@ class BannerNotificationListener : NotificationListenerService() {
             // Stop any custom notification sound immediately when a call rings.
             stopActivePlayer()
 
-            val rawTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-            val rawText = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-                ?: extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
-
             val title = callActions.callerName?.takeIf { it.isNotEmpty() }
                 ?: rawTitle?.takeIf { it.isNotEmpty() }
                 ?: appLabel
@@ -155,10 +216,12 @@ class BannerNotificationListener : NotificationListenerService() {
             // Fallback to fullScreenIntent if contentIntent is missing so Accept always opens the call screen.
             val openIntent = notification.contentIntent ?: notification.fullScreenIntent
 
-            Log.d(
-                TAG,
-                "Showing incoming call banner pkg=$pkg title=$title hasAccept=${callActions.acceptIntent != null} hasDecline=${callActions.declineIntent != null} actions=${callActions.totalActions}"
-            )
+            val details = "cat=$category ch=$channelId ong=$isOngoing fs=$hasFullScreenIntent " +
+                "callType=$callType acc=${callActions.acceptIntent != null} " +
+                "dec=${callActions.declineIntent != null} acts=${callActions.actionLabels} " +
+                "title=$title text=$message"
+            Log.d(TAG, "SHOWN_CALL | $pkg | $details")
+            NotifDebugLog.log(pkg, "SHOWN_CALL", details)
 
             overlayManager.showIncomingCallBanner(
                 notificationKey = sbn.key,
@@ -179,12 +242,18 @@ class BannerNotificationListener : NotificationListenerService() {
         }
 
         // --- 2. Regular Notifications (ignore ongoing/persistent/foreground service items) ---
-        if (isOngoing) return
-
-        val rawTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-        val rawText = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-            ?: extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            ?: notification.tickerText?.toString()?.trim()
+        if (isOngoing) {
+            // Log only potentially interesting ongoing items (e.g. calls we might want to inspect)
+            if (isCallCategory || channelLooksLikeCall || hasFullScreenIntent || textLooksLikeIncomingCall) {
+                NotifDebugLog.log(
+                    pkg,
+                    "SKIP_ONGOING",
+                    "cat=$category ch=$channelId fs=$hasFullScreenIntent callType=$callType " +
+                        "acts=${callActions?.actionLabels} title=${rawTitle.orEmpty()} text=${rawText.orEmpty()}"
+                )
+            }
+            return
+        }
 
         val title = if (!rawTitle.isNullOrEmpty()) rawTitle else appLabel
         val message = if (!rawText.isNullOrEmpty()) rawText else appLabel
@@ -193,6 +262,12 @@ class BannerNotificationListener : NotificationListenerService() {
         val mainIcon = senderAvatar ?: appIcon
         val badgeIcon = if (senderAvatar != null) appIcon else null
         val durationMs = prefs.getBannerDurationMs()
+
+        NotifDebugLog.log(
+            pkg,
+            if (isCallRelated) "SHOWN_NO_SOUND" else "SHOWN_NORMAL",
+            "cat=$category ch=$channelId callAudio=${isCallAudioActive()} title=$title"
+        )
 
         overlayManager.showNotificationBanner(
             title = title,
@@ -237,10 +312,12 @@ class BannerNotificationListener : NotificationListenerService() {
     private fun extractCallActions(
         notification: Notification,
         extras: Bundle?,
-        isCallCategory: Boolean
+        looksLikeCall: Boolean
     ): CallActionPair {
         var acceptIntent: PendingIntent? = null
         var declineIntent: PendingIntent? = null
+        var declineWasExplicitHangup = false
+        var declineWasIncomingReject = false
         var callerName: String? = null
         var callerAvatar: Drawable? = null
 
@@ -256,6 +333,9 @@ class BannerNotificationListener : NotificationListenerService() {
                 Notification.EXTRA_DECLINE_INTENT,
                 PendingIntent::class.java
             )
+            if (declineIntent != null) {
+                declineWasIncomingReject = true
+            }
             val callerPerson = BundleCompat.getParcelable(
                 extras,
                 Notification.EXTRA_CALL_PERSON,
@@ -271,46 +351,78 @@ class BannerNotificationListener : NotificationListenerService() {
             }
         }
 
-        // 2. Collect standard + wearable actions
-        val allActionIntents = ArrayList<Pair<String, PendingIntent>>()
+        // 2. Collect standard + wearable actions (deduped by PendingIntent)
+        val allActions = ArrayList<Pair<String, PendingIntent>>()
+        val seenIntents = HashSet<PendingIntent>()
+
         notification.actions?.forEach { action ->
             val intent = action?.actionIntent ?: return@forEach
-            val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
-            allActionIntents.add(label to intent)
+            if (seenIntents.add(intent)) {
+                val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                allActions.add(label to intent)
+            }
         }
         try {
             NotificationCompat.WearableExtender(notification).actions.forEach { action ->
                 val intent = action.actionIntent ?: return@forEach
-                val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
-                allActionIntents.add(label to intent)
+                if (seenIntents.add(intent)) {
+                    val label = action.title?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                    allActions.add(label to intent)
+                }
             }
         } catch (_: Exception) {
             // Ignore extender errors
         }
 
         // 3. Keyword match across actions (English + Malay)
-        for ((label, intent) in allActionIntents) {
+        var matchedAcceptIdx = -1
+        var matchedDeclineIdx = -1
+
+        for (i in allActions.indices) {
+            val (label, intent) = allActions[i]
             if (label.isEmpty()) continue
+
             if (acceptIntent == null && ACCEPT_KEYWORDS.any { label.contains(it) }) {
                 acceptIntent = intent
-            } else if (declineIntent == null && DECLINE_KEYWORDS.any { label.contains(it) }) {
-                declineIntent = intent
+                matchedAcceptIdx = i
+            } else if (declineIntent == null) {
+                val isReject = INCOMING_REJECT_KEYWORDS.any { label.contains(it) }
+                val isHangup = HANGUP_KEYWORDS.any { label.contains(it) }
+                if (isReject || isHangup) {
+                    declineIntent = intent
+                    matchedDeclineIdx = i
+                    if (isReject) declineWasIncomingReject = true
+                    if (isHangup) declineWasExplicitHangup = true
+                }
             }
         }
 
-        // 4. Fallback for OEM / localized call notifications with 2 unlabeled or unrecognized buttons:
-        //    Android CallStyle & WhatsApp place Decline first (0) and Accept second (1).
-        if (isCallCategory && acceptIntent == null && declineIntent == null && allActionIntents.size == 2) {
-            declineIntent = allActionIntents[0].second
-            acceptIntent = allActionIntents[1].second
+        // 4. Smart sibling pairing when exactly 2 actions exist on a call notification:
+        //    e.g. ["Decline", "Video"] or ["Tolak", "Audio"] or unlabeled icon buttons.
+        if (looksLikeCall && allActions.size == 2) {
+            if (acceptIntent == null && declineIntent != null && matchedDeclineIdx in 0..1) {
+                val otherIdx = 1 - matchedDeclineIdx
+                acceptIntent = allActions[otherIdx].second
+            } else if (declineIntent == null && acceptIntent != null && matchedAcceptIdx in 0..1) {
+                val otherIdx = 1 - matchedAcceptIdx
+                declineIntent = allActions[otherIdx].second
+                declineWasIncomingReject = true
+            } else if (acceptIntent == null && declineIntent == null) {
+                // Android CallStyle & WhatsApp place Decline first (0) and Accept second (1).
+                declineIntent = allActions[0].second
+                acceptIntent = allActions[1].second
+                declineWasIncomingReject = true
+            }
         }
 
         return CallActionPair(
             acceptIntent = acceptIntent,
             declineIntent = declineIntent,
+            declineWasExplicitHangup = declineWasExplicitHangup,
+            declineWasIncomingReject = declineWasIncomingReject,
             callerName = callerName,
             callerAvatar = callerAvatar,
-            totalActions = allActionIntents.size
+            actionLabels = allActions.map { it.first.ifEmpty { "<empty>" } }
         )
     }
 
@@ -448,6 +560,20 @@ class BannerNotificationListener : NotificationListenerService() {
     companion object {
         private const val TAG = "BannerNotifListener"
 
+        private val INCOMING_TEXT_KEYWORDS = listOf(
+            "incoming",
+            "is calling",
+            "calling you",
+            "ringing",
+            "voice call",
+            "video call",
+            "audio call",
+            "panggilan masuk",
+            "panggilan suara",
+            "panggilan video",
+            "sedang memanggil"
+        )
+
         private val ACCEPT_KEYWORDS = listOf(
             "answer",
             "accept",
@@ -456,24 +582,29 @@ class BannerNotificationListener : NotificationListenerService() {
             "join call",
             "join",
             "connect",
+            "receive",
             "jawab",
             "terima",
             "angkat"
         )
 
-        private val DECLINE_KEYWORDS = listOf(
+        private val INCOMING_REJECT_KEYWORDS = listOf(
             "decline",
             "reject",
             "dismiss",
             "ignore",
+            "deny",
+            "refuse",
+            "tolak"
+        )
+
+        private val HANGUP_KEYWORDS = listOf(
             "hang up",
             "hangup",
             "end call",
             "end",
-            "deny",
-            "refuse",
+            "leave",
             "cancel",
-            "tolak",
             "putus",
             "tutup",
             "batal"
