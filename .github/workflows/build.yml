@@ -52,7 +52,13 @@ jobs:
           echo "RELEASE_KEY_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
 
       - name: Assemble Debug and Release APKs
-        run: gradle assembleDebug assembleRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleDebug assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log" || {
+            echo "::error::$(grep -E '^(e: |FAILURE:|What went wrong|Caused by:|Execution failed|.*error:)' "$RUNNER_TEMP/gradle.log" | head -n 15 | tr '\n' ' ')"
+            exit 1
+          }
 
       - name: Verify APK signatures and print outputs
         shell: bash
