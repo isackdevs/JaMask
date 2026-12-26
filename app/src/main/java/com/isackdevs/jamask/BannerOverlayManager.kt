@@ -921,12 +921,13 @@ class BannerOverlayManager private constructor(context: Context) {
     private fun handleBannerTap(entry: BannerEntry) {
         if (!entry.isPreview) {
             val pendingIntent = entry.contentIntent
+            val pkg = entry.sourcePackage
             if (pendingIntent != null) {
-                sendPendingIntentWithBal(pendingIntent, entry.sourcePackage)
-            } else if (!entry.sourcePackage.isNullOrBlank()) {
+                sendPendingIntentWithBal(pendingIntent, pkg)
+            } else if (!pkg.isNullOrBlank()) {
                 try {
                     val launchIntent =
-                        appContext.packageManager.getLaunchIntentForPackage(entry.sourcePackage)
+                        appContext.packageManager.getLaunchIntentForPackage(pkg)
                     if (launchIntent != null) {
                         launchIntent.addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -936,7 +937,7 @@ class BannerOverlayManager private constructor(context: Context) {
                         appContext.startActivity(launchIntent)
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to launch source app: ${entry.sourcePackage}", e)
+                    Log.w(TAG, "Failed to launch source app: $pkg", e)
                 }
             }
         }
