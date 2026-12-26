@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -208,6 +209,22 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        binding.btnBatteryOptimization.setOnClickListener {
+            if (isIgnoringBatteryOptimizations()) {
+                openSettingsSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                return@setOnClickListener
+            }
+            val directIntent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            try {
+                startActivity(directIntent)
+            } catch (_: Exception) {
+                openSettingsSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+
         binding.btnDebugLog.setOnClickListener {
             showDebugLogDialog()
         }
@@ -284,6 +301,25 @@ class MainActivity : AppCompatActivity() {
                 if (phoneGranted) R.color.granted_text else R.color.missing_text
             )
         )
+
+        val batteryGranted = isIgnoringBatteryOptimizations()
+        binding.tvBatteryStatus.text = getString(
+            if (batteryGranted) R.string.status_granted else R.string.status_missing
+        )
+        binding.tvBatteryStatus.setBackgroundResource(
+            if (batteryGranted) R.drawable.bg_badge_granted else R.drawable.bg_badge_missing
+        )
+        binding.tvBatteryStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (batteryGranted) R.color.granted_text else R.color.missing_text
+            )
+        )
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
     }
 
     private fun isNotificationAccessGranted(): Boolean {
@@ -311,8 +347,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupBannerControls() {
         val metrics = resources.displayMetrics
-        val maxWidth = maxOf(0, metrics.widthPixels)
-        val maxHeight = maxOf(0, metrics.heightPixels)
+        val maxWidth = maxOf(dp(120), metrics.widthPixels - dp(80))
+        val maxHeight = maxOf(dp(200), metrics.heightPixels - dp(80))
 
         val initialX = prefs.getBannerX(dp(10)).coerceIn(0, maxWidth)
         val initialY = prefs.getBannerY(dp(48)).coerceIn(0, maxHeight)

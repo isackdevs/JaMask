@@ -16,6 +16,8 @@
     <string name="perm_overlay_desc">Draw floating banners above other apps</string>
     <string name="perm_phone_title">Phone Call Access</string>
     <string name="perm_phone_desc">Show &amp; answer SIM calls even if status bar is hidden</string>
+    <string name="perm_battery_title">Battery Optimization</string>
+    <string name="perm_battery_desc">Turn off optimization so banners &amp; calls stay alive</string>
     <string name="status_granted">Granted</string>
     <string name="status_missing">Missing</string>
     <string name="status_optional">Optional</string>

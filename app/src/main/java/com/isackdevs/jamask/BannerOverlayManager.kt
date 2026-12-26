@@ -374,14 +374,22 @@ class BannerOverlayManager private constructor(context: Context) {
         }
     }
 
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
+
     fun showPreviewBanner(
         x: Int,
         y: Int,
         scalePercent: Int = currentScalePercent,
         themeMode: Int = currentThemeMode
     ) {
-        mainHandler.post {
-            if (!canDrawOverlays()) return@post
+        runOnMain {
+            if (!canDrawOverlays()) return@runOnMain
 
             val clampedScale = scalePercent.coerceIn(
                 PrefsManager.MIN_BANNER_SCALE,
@@ -390,8 +398,10 @@ class BannerOverlayManager private constructor(context: Context) {
             currentScalePercent = clampedScale
             currentThemeMode = themeMode
 
-            val existingPreview = activeBanners.lastOrNull { it.isPreview && !it.isDismissing }
+            // Reuse an existing preview (even if mid-fade-out) to avoid flicker/invisible frames.
+            val existingPreview = activeBanners.lastOrNull { it.isPreview }
             if (existingPreview != null && existingPreview.binding.root.isAttachedToWindow) {
+                existingPreview.isDismissing = false
                 cancelAutoDismiss(existingPreview)
                 existingPreview.binding.bannerContainer.animate().setListener(null).cancel()
                 existingPreview.binding.bannerContainer.alpha = 1f
@@ -401,7 +411,7 @@ class BannerOverlayManager private constructor(context: Context) {
                 applyThemeIfChanged(existingPreview, themeMode)
                 val scaleChanged = applyScaleIfChanged(existingPreview, clampedScale)
                 applyClampedPosition(existingPreview, x, y, remeasure = scaleChanged)
-                return@post
+                return@runOnMain
             }
 
             // Replace everything with a single clean preview banner.
@@ -437,8 +447,8 @@ class BannerOverlayManager private constructor(context: Context) {
     }
 
     fun updatePreview(x: Int, y: Int, scalePercent: Int, themeMode: Int = currentThemeMode) {
-        mainHandler.post {
-            if (!canDrawOverlays()) return@post
+        runOnMain {
+            if (!canDrawOverlays()) return@runOnMain
 
             val clampedScale = scalePercent.coerceIn(
                 PrefsManager.MIN_BANNER_SCALE,
@@ -447,13 +457,19 @@ class BannerOverlayManager private constructor(context: Context) {
             currentScalePercent = clampedScale
             currentThemeMode = themeMode
 
-            val existingPreview = activeBanners.lastOrNull { it.isPreview && !it.isDismissing }
+            val existingPreview = activeBanners.lastOrNull { it.isPreview }
             if (existingPreview == null || !existingPreview.binding.root.isAttachedToWindow) {
                 showPreviewBanner(x, y, clampedScale, themeMode)
-                return@post
+                return@runOnMain
             }
 
+            existingPreview.isDismissing = false
             cancelAutoDismiss(existingPreview)
+            existingPreview.binding.bannerContainer.animate().setListener(null).cancel()
+            existingPreview.binding.bannerContainer.alpha = 1f
+            existingPreview.binding.bannerContainer.translationY = 0f
+            existingPreview.binding.bannerContainer.scaleX = 1f
+            existingPreview.binding.bannerContainer.scaleY = 1f
             applyThemeIfChanged(existingPreview, themeMode)
             val scaleChanged = applyScaleIfChanged(existingPreview, clampedScale)
             applyClampedPosition(existingPreview, x, y, remeasure = scaleChanged)
@@ -461,7 +477,7 @@ class BannerOverlayManager private constructor(context: Context) {
     }
 
     fun scheduleHidePreview(delayMs: Long = PREVIEW_HIDE_DELAY_MS) {
-        mainHandler.post {
+        runOnMain {
             activeBanners.filter { it.isPreview }.forEach { entry ->
                 entry.autoDismissDelayMs = delayMs
                 scheduleAutoDismiss(entry, delayMs)
@@ -536,7 +552,8 @@ class BannerOverlayManager private constructor(context: Context) {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -567,6 +584,23 @@ class BannerOverlayManager private constructor(context: Context) {
         setupTouchHandling(entry)
         setupCallActionButtons(entry)
         setupAlarmActionButtons(entry)
+
+        if (isPreview) {
+            // Render live slider previews immediately at full opacity with zero entrance delay
+            // so the banner tracks X, Y, and Size on the very first touch frame.
+            container.alpha = 1f
+            container.translationY = 0f
+            container.scaleX = 1f
+            container.scaleY = 1f
+            return try {
+                windowManager.addView(root, params)
+                activeBanners.add(entry)
+                entry
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to attach preview overlay banner", e)
+                null
+            }
+        }
 
         // Start above its resting position for a crisp iOS-style pop-down entrance.
         container.alpha = 0f
@@ -1041,7 +1075,10 @@ class BannerOverlayManager private constructor(context: Context) {
             viewWidth = view.measuredWidth
             viewHeight = view.measuredHeight
         }
-        val maxX = maxOf(0, metrics.widthPixels - viewWidth)
+        // Allow smooth horizontal placement across the full screen width even at 100% scale,
+        // while keeping at least 80dp of the banner visible so it can never be lost off-screen.
+        val minVisibleWidth = minOf(viewWidth, dp(80))
+        val maxX = maxOf(0, metrics.widthPixels - minVisibleWidth)
         val maxY = maxOf(0, metrics.heightPixels - viewHeight)
         return Pair(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
     }
