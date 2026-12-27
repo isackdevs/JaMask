@@ -152,6 +152,40 @@ class PrefsManager(context: Context) {
         editor.apply()
     }
 
+    fun isFlashEnabled(): Boolean = prefs.getBoolean(KEY_FLASH_ENABLED, false)
+
+    fun setFlashEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FLASH_ENABLED, enabled).apply()
+    }
+
+    fun isFlashAllApps(): Boolean = prefs.getBoolean(KEY_FLASH_ALL_APPS, true)
+
+    fun setFlashAllApps(allApps: Boolean) {
+        prefs.edit().putBoolean(KEY_FLASH_ALL_APPS, allApps).apply()
+    }
+
+    fun getFlashSelectedApps(): Set<String> =
+        prefs.getStringSet(KEY_FLASH_SELECTED_APPS, emptySet())?.toSet() ?: emptySet()
+
+    fun setFlashAppSelected(packageName: String, selected: Boolean) {
+        val updated = getFlashSelectedApps().toMutableSet()
+        if (selected) {
+            updated.add(packageName)
+        } else {
+            updated.remove(packageName)
+        }
+        prefs.edit().putStringSet(KEY_FLASH_SELECTED_APPS, updated).apply()
+    }
+
+    fun shouldFlashForPackage(packageName: String): Boolean {
+        if (!isFlashEnabled()) return false
+        return if (isFlashAllApps()) {
+            true
+        } else {
+            getFlashSelectedApps().contains(packageName)
+        }
+    }
+
     companion object {
         const val PREFS_NAME = "jamask_prefs"
         const val KEY_BANNER_X = "banner_x"
@@ -179,5 +213,8 @@ class PrefsManager(context: Context) {
         private const val KEY_APP_ENABLED_PREFIX = "app_enabled_"
         private const val KEY_APP_SOUND_URI_PREFIX = "app_sound_uri_"
         private const val KEY_APP_SOUND_NAME_PREFIX = "app_sound_name_"
+        private const val KEY_FLASH_ENABLED = "flash_enabled"
+        private const val KEY_FLASH_ALL_APPS = "flash_all_apps"
+        private const val KEY_FLASH_SELECTED_APPS = "flash_selected_apps"
     }
 }

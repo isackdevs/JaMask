@@ -65,6 +65,19 @@
     <string name="global_disabled_all">Disabled custom banners for all apps</string>
     <string name="global_sound_cleared">Cleared global sound</string>
 
+    <string name="flash_alerts_title">Flash for alerts</string>
+    <string name="flash_alerts_menu_desc">Choose which apps flash for alerts</string>
+    <string name="flash_alerts_off">Optional • Off</string>
+    <string name="flash_alerts_all">Optional • Every app</string>
+    <string name="flash_alerts_none">Optional • No apps selected</string>
+    <string name="flash_alerts_count">Optional • %1$d selected app(s)</string>
+    <string name="flash_dialog_title">Flash for Alerts</string>
+    <string name="flash_every_app">Flash for every app</string>
+    <string name="flash_every_app_desc">Blink camera flash for alerts from all apps</string>
+    <string name="flash_specific_apps_header">Or select specific apps</string>
+    <string name="flash_test_btn">Test Flash</string>
+    <string name="flash_loading_apps">Apps are still loading…</string>
+
     <string name="section_apps">Apps &amp; Custom Sounds</string>
     <string name="search_apps_hint">Search apps…</string>
     <string name="btn_sound">Sound</string>

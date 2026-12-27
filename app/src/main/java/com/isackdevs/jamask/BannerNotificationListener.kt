@@ -203,6 +203,7 @@ class BannerNotificationListener : NotificationListenerService() {
                 snoozeIntent = alarmActions.snoozeIntent,
                 stopIntent = alarmActions.stopIntent
             )
+            FlashAlertManager.getInstance(this).triggerForPackage(pkg)
             return
         }
 
@@ -317,6 +318,7 @@ class BannerNotificationListener : NotificationListenerService() {
                 acceptIntent = callActions.acceptIntent,
                 declineIntent = callActions.declineIntent
             )
+            FlashAlertManager.getInstance(this).triggerForPackage(pkg)
             return
         }
 
@@ -370,6 +372,7 @@ class BannerNotificationListener : NotificationListenerService() {
                 playCustomSound(soundUriString)
             }
         }
+        FlashAlertManager.getInstance(this).triggerForPackage(pkg)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

@@ -32,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.isackdevs.jamask.databinding.ActivityMainBinding
+import com.isackdevs.jamask.databinding.DialogFlashAppsBinding
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -43,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PrefsManager
     private lateinit var overlayManager: BannerOverlayManager
     private lateinit var callStateMonitor: CallStateMonitor
+    private lateinit var flashAlertManager: FlashAlertManager
     private lateinit var adapter: AppListAdapter
 
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
@@ -133,12 +135,14 @@ class MainActivity : AppCompatActivity() {
         prefs = PrefsManager(this)
         overlayManager = BannerOverlayManager.getInstance(this)
         callStateMonitor = CallStateMonitor.getInstance(this)
+        flashAlertManager = FlashAlertManager.getInstance(this)
         callStateMonitor.startIfPermitted()
 
         applyWindowInsets()
         setupPermissionsSection()
         setupBannerControls()
         setupGlobalApplyCard()
+        setupFlashAlertsCard()
         setupAppList()
         loadInstalledApps()
     }
@@ -592,6 +596,116 @@ class MainActivity : AppCompatActivity() {
             binding.tvGlobalSoundName.text = getString(R.string.global_no_sound)
             binding.btnClearGlobalSound.visibility = View.GONE
         }
+    }
+
+    private fun setupFlashAlertsCard() {
+        binding.cbFlashAlerts.isChecked = prefs.isFlashEnabled()
+        updateFlashSummary()
+
+        binding.cbFlashAlerts.setOnCheckedChangeListener { _, isChecked ->
+            prefs.setFlashEnabled(isChecked)
+            if (!isChecked) {
+                flashAlertManager.stop()
+            }
+            updateFlashSummary()
+        }
+
+        binding.btnFlashMenu.setOnClickListener {
+            if (allApps.isEmpty()) {
+                Toast.makeText(this, R.string.flash_loading_apps, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            showFlashAppsDialog()
+        }
+    }
+
+    private fun updateFlashSummary() {
+        if (!prefs.isFlashEnabled()) {
+            binding.tvFlashSummary.text = getString(R.string.flash_alerts_off)
+            return
+        }
+        binding.tvFlashSummary.text = if (prefs.isFlashAllApps()) {
+            getString(R.string.flash_alerts_all)
+        } else {
+            val count = prefs.getFlashSelectedApps().size
+            if (count == 0) {
+                getString(R.string.flash_alerts_none)
+            } else {
+                getString(R.string.flash_alerts_count, count)
+            }
+        }
+    }
+
+    private fun showFlashAppsDialog() {
+        val dialogBinding = DialogFlashAppsBinding.inflate(layoutInflater)
+        var currentAllAppsMode = prefs.isFlashAllApps()
+        var currentSelected = prefs.getFlashSelectedApps().toMutableSet()
+        var searchQuery = ""
+
+        val flashAdapter = FlashAppAdapter { pkg, checked ->
+            if (checked) {
+                currentSelected.add(pkg)
+            } else {
+                currentSelected.remove(pkg)
+            }
+            prefs.setFlashAppSelected(pkg, checked)
+            updateFlashSummary()
+        }
+
+        fun refreshDialogList() {
+            val filtered = if (searchQuery.isEmpty()) {
+                allApps
+            } else {
+                allApps.filter {
+                    it.appName.contains(searchQuery, ignoreCase = true) ||
+                        it.packageName.contains(searchQuery, ignoreCase = true)
+                }
+            }
+            flashAdapter.submit(filtered, currentSelected, currentAllAppsMode)
+        }
+
+        dialogBinding.rvFlashApps.layoutManager = LinearLayoutManager(this)
+        dialogBinding.rvFlashApps.adapter = flashAdapter
+        dialogBinding.rvFlashApps.itemAnimator = null
+
+        dialogBinding.cbFlashEveryApp.isChecked = currentAllAppsMode
+        dialogBinding.cbFlashEveryApp.setOnCheckedChangeListener { _, isChecked ->
+            currentAllAppsMode = isChecked
+            prefs.setFlashAllApps(isChecked)
+            refreshDialogList()
+            updateFlashSummary()
+        }
+        dialogBinding.rowFlashEveryApp.setOnClickListener {
+            dialogBinding.cbFlashEveryApp.isChecked = !dialogBinding.cbFlashEveryApp.isChecked
+        }
+
+        dialogBinding.etFlashSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString()?.trim().orEmpty()
+                refreshDialogList()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        refreshDialogList()
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.flash_dialog_title)
+            .setView(dialogBinding.root)
+            .setNeutralButton(R.string.flash_test_btn, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener { updateFlashSummary() }
+            .create()
+            .also { dialog ->
+                dialog.setOnShowListener {
+                    // Override Test button so tapping it tests the blink pattern without closing the popup.
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        flashAlertManager.testFlash()
+                    }
+                }
+                dialog.show()
+            }
     }
 
     private fun setupAppList() {
