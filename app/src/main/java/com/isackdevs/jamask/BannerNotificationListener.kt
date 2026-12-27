@@ -339,6 +339,25 @@ class BannerNotificationListener : NotificationListenerService() {
         val title = if (!rawTitle.isNullOrEmpty()) rawTitle else appLabel
         val message = if (!rawText.isNullOrEmpty()) rawText else appLabel
 
+        // Suppress repeated system battery/data warnings (show once) and shadow-ban spam bursts (7x -> 10s).
+        when (val decision = NotificationSpamGuard.checkAndRecord(
+            pkg = pkg,
+            category = category,
+            channelInfoLower = channelInfoLower,
+            title = title,
+            combinedTextLower = combinedTextLower
+        )) {
+            is NotificationSpamGuard.Decision.SuppressSystemWarningOnce -> {
+                NotifDebugLog.log(pkg, "SKIP_WARNING_ONCE", "type=${decision.warningType} $diagSummary")
+                return
+            }
+            is NotificationSpamGuard.Decision.SuppressShadowBanned -> {
+                NotifDebugLog.log(pkg, "SKIP_SHADOWBAN", "rem=${decision.remainingMs}ms $diagSummary")
+                return
+            }
+            NotificationSpamGuard.Decision.Allow -> Unit
+        }
+
         val senderAvatar = resolveSenderAvatar(notification)
         val mainIcon = senderAvatar ?: appIcon
         val badgeIcon = if (senderAvatar != null) appIcon else null

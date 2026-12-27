@@ -86,23 +86,23 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APKs to GitHub Release (v1.11.0)
+      - name: Publish APKs to GitHub Release (v1.12.0)
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if gh release view v1.11.0 >/dev/null 2>&1; then
-            gh release upload v1.11.0 \
+          if gh release view v1.12.0 >/dev/null 2>&1; then
+            gh release upload v1.12.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --clobber
           else
-            gh release create v1.11.0 \
+            gh release create v1.12.0 \
               app/build/outputs/apk/debug/app-debug.apk \
               app/build/outputs/apk/release/app-release.apk \
               --target "${{ github.sha }}" \
-              --title "JaMask v1.11.0" \
-              --notes "Add optional Flash for alerts feature with tick box + hamburger popup (choose Flash for every app or specific apps, plus Test Flash button). Exact slower cadence: 200ms ON, 1000ms OFF, 200ms ON, 1000ms OFF, 200ms ON." \
+              --title "JaMask v1.12.0" \
+              --notes "Add NotificationSpamGuard: system battery/power-saving warnings and mobile data warnings show only once per cooldown window (2h battery, 6h data), and any notification that fires 7x in a row without stopping is automatically shadow-banned (no banner, sound, or flash) for 10 seconds." \
               --prerelease
           fi
